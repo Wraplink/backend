@@ -222,7 +222,7 @@ func NewRouter(
   r.Patch("/tickets/{ticketID}/status",supportHandler.MyStatus)
  })
 	r.Route("/api/v1/admin/auth/google", func(r chi.Router) {
-		r.Use(requireAuthMiddleware, paymentsHandler.AccessAdminMiddleware)
+		r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionAuthentication))
 		r.Get("/settings", googleHandler.AdminSettings)
 		r.Put("/settings", googleHandler.UpdateSettings)
 	})
