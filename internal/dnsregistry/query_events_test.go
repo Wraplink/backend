@@ -45,6 +45,7 @@ func TestDNSQueryBatchAcceptsDNSControlWireFormat(t *testing.T) {
 			"event_id": "d19d4a31-3eb4-4a87-bad0-82b4cfcf3d90",
 			"observed_at": "2026-11-10T10:15:00Z",
 			"domain": "_sip._tcp.example.org",
+			"source_ip": "2001:db8::10",
 			"qtype": "SRV",
 			"rcode": "NOERROR",
 			"resolution_mode": "normal",
@@ -64,7 +65,7 @@ func TestDNSQueryBatchAcceptsDNSControlWireFormat(t *testing.T) {
 	if event.EventID.String() != "d19d4a31-3eb4-4a87-bad0-82b4cfcf3d90" ||
 		!validQueryDomain(event.Domain) || event.QType != "SRV" ||
 		event.RCode != "NOERROR" || event.ResolutionMode != "normal" ||
-		event.DurationMS != 12 || event.ObservedAt.IsZero() {
+		event.DurationMS != 12 || event.SourceIP != "2001:db8::10" || event.ObservedAt.IsZero() {
 		t.Fatalf("unexpected decoded DNS-Control event: %+v", event)
 	}
 }
