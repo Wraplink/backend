@@ -24,6 +24,7 @@ func TestEdgeUsageConcurrentDuplicateDeliveryPostgres(t *testing.T) {
  defer pool.Close()
  userID, planID, subscriptionID := uuid.New(), uuid.New(), uuid.New()
  ip := "198.51.100.91"
+ entitlementID := uuid.New()
  // Unique legacy columns in users require distinct values for each fixture.
  attempt := int(time.Now().UnixNano() % 2000000000)
  _, err = pool.Exec(ctx, `INSERT INTO users
@@ -44,12 +45,18 @@ func TestEdgeUsageConcurrentDuplicateDeliveryPostgres(t *testing.T) {
  subscriptionID,userID,planID,now.Add(-time.Hour),now.Add(time.Hour))
  if err!=nil {t.Fatal(err)}
  _,err=pool.Exec(ctx,`INSERT INTO network_entitlements
- (user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
- VALUES ($1,$2,$3::inet,'active',$4,$4)`,userID,subscriptionID,ip,now.Add(-time.Hour))
+ (user_id,subscription_id,client_ip,status,activated_at,last_activity_at,id)
+ VALUES ($1,$2,$3::inet,'active',$4,$4,$5)`,userID,subscriptionID,ip,now.Add(-time.Hour),entitlementID)
  if err!=nil {t.Fatal(err)}
  edge:=EdgeUsageReport{AgentID:"integration-"+uuid.NewString(),Sequence:1,ClientIP:ip,
  UploadedBytes:100,DownloadedBytes:200,StartedAt:now.Add(-time.Minute),EndedAt:now}
  service:=&Service{repository:NewRepository(pool)}
+ wrongGrant := edge
+ wrongGrant.EntitlementID = uuid.NewString()
+ if _, err := service.IngestEdgeUsage(ctx, wrongGrant); !errors.Is(err, ErrSubscriptionNotFound) {
+  t.Fatalf("unexpected result with wrong entitlement: %v", err)
+ }
+ edge.EntitlementID = entitlementID.String()
  const workers=8
  var wg sync.WaitGroup
  results:=make(chan error,workers)
@@ -73,7 +80,7 @@ func TestEdgeUsageConcurrentDuplicateDeliveryPostgres(t *testing.T) {
  if err:=pool.QueryRow(ctx,"SELECT used_bytes FROM user_subscriptions WHERE id=$1",subscriptionID).Scan(&used);err!=nil {t.Fatal(err)}
  if used!=300 {t.Fatalf("used bytes=%d, want 300",used)}
  conflicting:=edge
- conflicting.UploadedBytes++
+ conflicting.EntitlementID = uuid.NewString()
  if _,err:=service.IngestEdgeUsage(ctx,conflicting);!errors.Is(err,ErrReportConflict) {
  t.Fatalf("conflicting replay error=%v, want ErrReportConflict",err)
  }

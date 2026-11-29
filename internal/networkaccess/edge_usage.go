@@ -7,6 +7,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var ErrInvalidEdgeUsage = errors.New("invalid edge usage report")
@@ -17,6 +19,7 @@ type EdgeUsageReport struct {
 	AgentID string `json:"agentId"`
 	Sequence uint64 `json:"sequence"`
 	ClientIP string `json:"clientIp"`
+	EntitlementID string `json:"entitlementId,omitempty"`
 	UploadedBytes uint64 `json:"uploadedBytes"`
 	DownloadedBytes uint64 `json:"downloadedBytes"`
 	StartedAt time.Time `json:"startedAt"`
@@ -26,6 +29,12 @@ type EdgeUsageReport struct {
 func (r EdgeUsageReport) Validate(now time.Time) error {
 	if strings.TrimSpace(r.AgentID) == "" || strings.TrimSpace(r.AgentID) != r.AgentID || len(r.AgentID) > 80 || r.Sequence == 0 {
 		return ErrInvalidEdgeUsage
+	}
+	if r.EntitlementID != "" {
+		id, err := uuid.Parse(r.EntitlementID)
+		if err != nil || id == uuid.Nil || id.String() != r.EntitlementID {
+			return ErrInvalidEdgeUsage
+		}
 	}
 	ip := net.ParseIP(r.ClientIP)
 	if ip == nil || ip.To4() == nil || ip.String() != r.ClientIP {

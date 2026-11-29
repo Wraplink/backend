@@ -23,23 +23,23 @@ func (r *Repository) ApplyEdgeUsageReport(ctx context.Context, edge EdgeUsageRep
 	}
 	var previous UsageReport
 	var previousUser uuid.UUID
-	var oldAgent, oldSequence, oldIP string
+	var oldAgent, oldSequence, oldIP, oldEntitlement string
 	var oldStart, oldEnd time.Time
 	err = tx.QueryRow(ctx, `
 		SELECT u.subscription_id, u.user_id, u.source, u.upload_bytes,
 		       u.download_bytes, u.reported_at, i.agent_id, i.sequence_text,
-		       host(i.client_ip), i.started_at, i.ended_at
+		       host(i.client_ip), i.started_at, i.ended_at, COALESCE(i.entitlement_id::text, '')
 		FROM traffic_usage_reports u
 		JOIN edge_usage_report_identity i ON i.report_id = u.report_id
 		WHERE u.report_id = $1`, report.ReportID).Scan(
 		&previous.SubscriptionID, &previousUser, &previous.Source,
 		&previous.UploadBytes, &previous.DownloadBytes, &previous.ReportedAt,
-		&oldAgent, &oldSequence, &oldIP, &oldStart, &oldEnd)
+		&oldAgent, &oldSequence, &oldIP, &oldStart, &oldEnd, &oldEntitlement)
 	if err == nil {
 		if previous.Source != report.Source || previous.UploadBytes != report.UploadBytes ||
 			previous.DownloadBytes != report.DownloadBytes || !previous.ReportedAt.Equal(report.ReportedAt.Truncate(time.Microsecond)) ||
 			oldAgent != edge.AgentID || oldSequence != fmt.Sprint(edge.Sequence) ||
-			oldIP != edge.ClientIP || !oldStart.Equal(edge.StartedAt.Truncate(time.Microsecond)) || !oldEnd.Equal(edge.EndedAt.Truncate(time.Microsecond)) {
+			oldIP != edge.ClientIP || oldEntitlement != edge.EntitlementID || !oldStart.Equal(edge.StartedAt.Truncate(time.Microsecond)) || !oldEnd.Equal(edge.EndedAt.Truncate(time.Microsecond)) {
 			return nil, ErrReportConflict
 		}
 		state, err := lockSubscription(ctx, tx, previous.SubscriptionID)
@@ -63,7 +63,8 @@ func (r *Repository) ApplyEdgeUsageReport(ctx context.Context, edge EdgeUsageRep
 		  AND activated_at <= $2
 		  AND (revoked_at IS NULL OR revoked_at >= $3)
 		  AND status IN ('active', 'revoked')
-		LIMIT 2`, edge.ClientIP, edge.StartedAt, edge.EndedAt)
+		  AND (NULLIF($4, '') IS NULL OR id = NULLIF($4, '')::uuid)
+		LIMIT 2`, edge.ClientIP, edge.StartedAt, edge.EndedAt, edge.EntitlementID)
 	if err != nil { return nil, fmt.Errorf("resolve edge entitlement: %w", err) }
 	var subscriptionID uuid.UUID
 	count := 0
@@ -92,9 +93,9 @@ func (r *Repository) ApplyEdgeUsageReport(ctx context.Context, edge EdgeUsageRep
 	if err != nil { return nil, fmt.Errorf("insert edge report: %w", err) }
 	if tag.RowsAffected() == 1 {
 		if _, err := tx.Exec(ctx, `INSERT INTO edge_usage_report_identity
-			(report_id, agent_id, sequence_text, client_ip, started_at, ended_at)
-			VALUES ($1,$2,$3,$4::inet,$5,$6)`, report.ReportID, edge.AgentID,
-			fmt.Sprint(edge.Sequence), edge.ClientIP, edge.StartedAt, edge.EndedAt); err != nil {
+			(report_id, agent_id, sequence_text, client_ip, started_at, ended_at, entitlement_id)
+			VALUES ($1,$2,$3,$4::inet,$5,$6,NULLIF($7, '')::uuid)`, report.ReportID, edge.AgentID,
+			fmt.Sprint(edge.Sequence), edge.ClientIP, edge.StartedAt, edge.EndedAt, edge.EntitlementID); err != nil {
 			return nil, fmt.Errorf("persist edge report identity: %w", err)
 		}
 	}
