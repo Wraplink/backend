@@ -1,1 +1,4 @@
 /.env.local
+
+# Local runtime configuration
+/config.yml

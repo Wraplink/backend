@@ -70,6 +70,8 @@ Settlement is transactional and idempotent. A successful settlement creates a ga
 `PAYMENTS_DEV_SETTLEMENT_KEY` must be at least 32 characters when configured and must be empty in production.
 
 ## Network access and traffic usage
+On a fresh standalone checkout, run `cp config.yml.example config.yml` and edit the local `config.yml`. Keep your existing config when upgrading.
+
 Connection details are environment-specific and are configured under `network` in `config.yml`. The authenticated access endpoint returns those details only when the user has a current active subscription.
 
 ```text
