@@ -8,9 +8,11 @@ import (
  "net"
  "net/http"
  "strconv"
- "backend/internal/routeinventory"
  "time"
  "strings"
+
+ "backend/internal/networkentitlement"
+ "backend/internal/routeinventory"
 
  "github.com/go-chi/chi/v5"
 )
@@ -38,7 +40,11 @@ type RoutePolicy struct {
 func validPolicy(p DomainPolicy) bool {
  if len(p.Domain)==0 || len(p.Domain)>253 || strings.ContainsAny(p.Domain," /:@") || strings.HasPrefix(p.Domain,".") || strings.HasSuffix(p.Domain,".") {return false}
  for _,label:=range strings.Split(p.Domain,".") {if len(label)==0||len(label)>63 {return false};for _,r:=range label {if !((r>='a'&&r<='z')||(r>='0'&&r<='9')||r=='-') {return false}};if label[0]=='-'||label[len(label)-1]=='-' {return false}}
- for _,m:=range p.ConnectionModes {if m!="smart"&&m!="gaming"&&m!="streaming" {return false}}
+ for _, mode := range p.ConnectionModes {
+  if !networkentitlement.ConnectionMode(mode).Valid() {
+   return false
+  }
+ }
  switch p.Mode {
  case "normal","hijack","block":return p.SpecificIP==""&&p.Route==nil
  case "specific_ip":return net.ParseIP(p.SpecificIP)!=nil&&p.Route==nil
