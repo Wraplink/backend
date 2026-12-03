@@ -25,7 +25,7 @@ func (h *Handler) GetSavedIPs(w http.ResponseWriter, r *http.Request) {
 		IPs        []string `json:"ips"`
 		DetectedIP string   `json:"detectedIp,omitempty"`
 	}{IPs: ips}
-	if ip := h.trustedProxy.ClientIP(r); isPublicIPv4(ip) {
+	if ip := h.trustedProxy.ClientIP(r); isPublicIP(ip) {
 		result.DetectedIP = ip.String()
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -39,11 +39,11 @@ func (h *Handler) DeleteSavedIP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr, err := netip.ParseAddr(r.URL.Query().Get("clientIp"))
-	if err != nil || !addr.Is4() {
-		writeJSONError(w, http.StatusBadRequest, "invalid IPv4 address")
+	if err != nil || addr.Zone() != "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid IP address")
 		return
 	}
-	if err := h.service.repository.deleteSavedIP(r.Context(), userID, addr.String()); err != nil {
+	if err := h.service.repository.deleteSavedIP(r.Context(), userID, addr.Unmap().String()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "could not delete saved IP")
 		return
 	}

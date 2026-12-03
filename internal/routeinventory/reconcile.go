@@ -3,12 +3,14 @@ package routeinventory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,18 +71,25 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 	for _, target := range targets {
 		if target.override != "" {
 			ip := net.ParseIP(target.override)
-			if ip != nil && ip.To4() != nil {
-				resolved[target.domain] = []string{ip.To4().String()}
+			if ip != nil {
+				resolved[target.domain] = []string{ip.String()}
 			}
 			continue
 		}
-		addresses, lookupErr := resolveOriginalIPv4s(ctx, target.domain, dnsControlURL, dnsControlToken)
-		if lookupErr != nil {
+		var v6 []string
+		var lookupV6Err error
+		var lookup sync.WaitGroup
+		lookup.Go(func() {
+			v6, lookupV6Err = resolveOriginalAddresses(ctx, target.domain, dnsControlURL, dnsControlToken, true)
+		})
+		addresses, lookupErr := resolveOriginalAddresses(ctx, target.domain, dnsControlURL, dnsControlToken, false)
+		lookup.Wait()
+		if lookupErr != nil && lookupV6Err != nil {
 			// Do not publish an incorrect destination. Retry on the next cycle.
-			slog.Warn("route destination DNS lookup failed", "domain", target.domain, "error", lookupErr)
+			slog.Warn("route destination DNS lookup failed", "domain", target.domain, "error", errors.Join(lookupErr, lookupV6Err))
 			continue
 		}
-		resolved[target.domain] = addresses
+		resolved[target.domain] = append(addresses, v6...)
 	}
 
 	tx, err := db.Begin(ctx)
@@ -164,7 +173,9 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 	if err != nil {
 		return err
 	}
-	next, _ := Allocate(routes, inventory, previous)
+	next, _ := allocateMatching(routes, inventory, previous, func(domain, publicIP string) bool {
+		return len(matchingDestinations(resolved[domain], publicIP)) > 0
+	})
 	keep := map[string]Assignment{}
 	for _, a := range next {
 		keep[a.Domain] = a
@@ -193,7 +204,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 		if err = json.Unmarshal(raw, &route); err != nil {
 			return err
 		}
-		addresses := resolved[a.Domain]
+		addresses := matchingDestinations(resolved[a.Domain], a.PublicIP)
 		route.DestinationIP = addresses[0]
 		// DNS answer order may rotate even when the current destination is valid.
 		if current := previousDestinations[a.Domain]; slices.Contains(addresses, current) {
@@ -254,4 +265,15 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func matchingDestinations(addresses []string, publicIP string) []string {
+	ipv4 := net.ParseIP(publicIP).To4() != nil
+	var matched []string
+	for _, address := range addresses {
+		if ip := net.ParseIP(address); ip != nil && (ip.To4() != nil) == ipv4 {
+			matched = append(matched, address)
+		}
+	}
+	return matched
 }

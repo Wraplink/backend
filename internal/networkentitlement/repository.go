@@ -77,7 +77,7 @@ func (r *Repository) activateOnce(
 	clientIP net.IP,
 	approvalID uuid.UUID,
 ) (*Entitlement, error) {
-	if clientIP == nil || clientIP.To4() == nil {
+	if clientIP.To16() == nil {
 		return nil, ErrInvalidClientIP
 	}
 
@@ -98,7 +98,7 @@ func (r *Repository) activateOnce(
 	err = tx.QueryRow(ctx, `SELECT host(client_ip) FROM network_entitlements
 		WHERE user_id = $1 AND status = 'active' LIMIT 1`, userID).Scan(&previousIP)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) { return nil, fmt.Errorf("lookup prior IP: %w", err) }
-	ips := []string{clientIP.To4().String()}
+	ips := []string{clientIP.String()}
 	if previousIP != "" && previousIP != ips[0] { ips = append(ips, previousIP) }
 	sort.Strings(ips)
 	for _, ip := range ips {
@@ -118,7 +118,7 @@ func (r *Repository) activateOnce(
 	}
 
 	if approvalID != uuid.Nil {
-		if err := consumeIPApproval(ctx, tx, userID, approvalID, clientIP.To4().String()); err != nil {
+		if err := consumeIPApproval(ctx, tx, userID, approvalID, clientIP.String()); err != nil {
 			return nil, err
 		}
 	}
@@ -148,7 +148,7 @@ func (r *Repository) activateOnce(
 		return nil, err
 	}
 
-	clientIPText := clientIP.To4().String()
+	clientIPText := clientIP.String()
 	if _, err := tx.Exec(ctx, `INSERT INTO network_saved_ips (user_id, client_ip, last_used_at)
 		VALUES ($1, $2::inet, now()) ON CONFLICT (user_id, client_ip)
 		DO UPDATE SET last_used_at = EXCLUDED.last_used_at`, userID, clientIPText); err != nil {

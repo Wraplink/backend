@@ -18,6 +18,10 @@ type Assignment struct {
 // advertised. The caller must persist the result atomically with generation
 // fencing before publishing it to DNS Control.
 func Allocate(routes []string, inventory map[string][]string, existing []Assignment) ([]Assignment, []string) {
+	return allocateMatching(routes, inventory, existing, func(string, string) bool { return true })
+}
+
+func allocateMatching(routes []string, inventory map[string][]string, existing []Assignment, matches func(string, string) bool) ([]Assignment, []string) {
 	valid := make(map[string]struct{}, len(routes))
 	for _, d := range routes {
 		d = strings.ToLower(strings.TrimSpace(d))
@@ -36,10 +40,10 @@ func Allocate(routes []string, inventory map[string][]string, existing []Assignm
 		sort.Strings(ips)
 		for _, address := range ips {
 			ip := net.ParseIP(address)
-			if ip == nil || ip.To4() == nil {
+			if ip == nil {
 				continue
 			}
-			key := ip.To4().String()
+			key := ip.String()
 			if _, exists := owner[key]; !exists {
 				owner[key] = id
 			}
@@ -49,11 +53,11 @@ func Allocate(routes []string, inventory map[string][]string, existing []Assignm
 	assigned := make(map[string]Assignment)
 	for _, a := range existing {
 		ip := net.ParseIP(a.PublicIP)
-		if ip == nil || ip.To4() == nil {
+		if ip == nil {
 			continue
 		}
-		address := ip.To4().String()
-		if _, ok := valid[a.Domain]; !ok || used[address] || assigned[a.Domain].Domain != "" || owner[address] != a.AgentID {
+		address := ip.String()
+		if _, ok := valid[a.Domain]; !ok || used[address] || assigned[a.Domain].Domain != "" || owner[address] != a.AgentID || !matches(a.Domain, address) {
 			continue
 		}
 		a.PublicIP = address
@@ -82,12 +86,16 @@ func Allocate(routes []string, inventory map[string][]string, existing []Assignm
 		if _, ok := assigned[d]; ok {
 			continue
 		}
-		if len(free) == 0 {
+		index := 0
+		for index < len(free) && !matches(d, free[index]) {
+			index++
+		}
+		if index == len(free) {
 			waiting = append(waiting, d)
 			continue
 		}
-		ip := free[0]
-		free = free[1:]
+		ip := free[index]
+		free = append(free[:index], free[index+1:]...)
 		assigned[d] = Assignment{Domain: d, AgentID: owner[ip], PublicIP: ip}
 	}
 	result := make([]Assignment, 0, len(assigned))

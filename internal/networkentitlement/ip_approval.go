@@ -42,12 +42,12 @@ func (h *Handler) CreateIPApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(input.ClientIP))
-	if err != nil || !addr.Is4() || !isPublicIPv4(net.IP(addr.AsSlice())) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "INVALID_CLIENT_IP", "error": "Enter a public IPv4 address."})
+	if err != nil || addr.Zone() != "" || !isPublicIP(net.IP(addr.AsSlice())) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "INVALID_CLIENT_IP", "error": "Enter a public IP address."})
 		return
 	}
 
-	approval := ipApproval{ID: uuid.New(), ClientIP: addr.String()}
+	approval := ipApproval{ID: uuid.New(), ClientIP: addr.Unmap().String()}
 	err = h.service.repository.db.QueryRow(r.Context(), `
 		INSERT INTO network_ip_approvals (user_id, id, client_ip, expires_at)
 		VALUES ($1, $2, $3::inet, clock_timestamp() + interval '10 minutes')
@@ -81,8 +81,8 @@ func (h *Handler) ConfirmIPApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := h.trustedProxy.ClientIP(r)
-	if !isPublicIPv4(ip) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "PUBLIC_IPV4_REQUIRED", "error": "A public IPv4 client address is required."})
+	if !isPublicIP(ip) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "PUBLIC_IP_REQUIRED", "error": "A public IP client address is required."})
 		return
 	}
 

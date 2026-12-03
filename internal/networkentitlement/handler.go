@@ -53,13 +53,13 @@ func (h *Handler) Activate(
 	}
 
 	clientIP := h.trustedProxy.ClientIP(r)
-	if !isPublicIPv4(clientIP) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "PUBLIC_IPV4_REQUIRED", "error": "A public IPv4 client address is required."})
+	if !isPublicIP(clientIP) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "PUBLIC_IP_REQUIRED", "error": "A public IP client address is required."})
 		return
 	}
 
 	if code := validateSelectedIP(w, r, clientIP.String()); code != "" {
-		message := "Enter a valid IPv4 address."
+		message := "Enter a valid IP address."
 		if code == "CLIENT_IP_MISMATCH" {
 			message = "The selected IP does not match the current connection."
 		}
@@ -70,8 +70,8 @@ func (h *Handler) Activate(
 	h.activate(w, r, userID, clientIP, uuid.Nil)
 }
 
-func isPublicIPv4(ip net.IP) bool {
-	return ip.To4() != nil && ip.IsGlobalUnicast() && !ip.IsPrivate()
+func isPublicIP(ip net.IP) bool {
+	return ip.IsGlobalUnicast() && !ip.IsPrivate()
 }
 
 func (h *Handler) activate(w http.ResponseWriter, r *http.Request, userID uuid.UUID, clientIP net.IP, approvalID uuid.UUID) {
@@ -126,10 +126,10 @@ func validateSelectedIP(w http.ResponseWriter, r *http.Request, detected string)
 		return ""
 	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(request.ClientIP))
-	if err != nil || !addr.Is4() {
+	if err != nil || addr.Zone() != "" {
 		return "INVALID_CLIENT_IP"
 	}
-	if addr.String() != detected {
+	if addr.Unmap().String() != detected {
 		return "CLIENT_IP_MISMATCH"
 	}
 	return ""

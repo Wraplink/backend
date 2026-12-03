@@ -74,3 +74,56 @@ func TestReconcileKeepsCurrentDNSDestination(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileAllocatesIPv6Route(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	id := uuid.NewString()
+	domain := id + ".example"
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO network_agent_health(id) VALUES ($1)", id)
+	defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", id)
+	exec("INSERT INTO network_route_agent_ips(agent_id, public_ip, last_seen_at) VALUES ($1, '192.0.2.100', now()), ($1, '2001:db8::100', now())", id)
+	defer db.Exec(context.Background(), "DELETE FROM network_route_agent_ips WHERE agent_id=$1", id)
+	exec(`INSERT INTO network_domain_policies(domain, mode, route) VALUES ($1,'route','{"protocol":"tcp_udp"}')`, domain)
+	defer db.Exec(context.Background(), "DELETE FROM network_domain_policies WHERE domain=$1", domain)
+	defer db.Exec(context.Background(), "DELETE FROM network_route_assignments WHERE domain=$1", domain)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/dns/origin-ipv6" {
+			http.Error(w, "no A records", http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"destination_ips": []string{"2001:db8::200"}})
+	}))
+	defer server.Close()
+	if err := Reconcile(ctx, db, time.Minute, server.URL, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	var address, destination, state string
+	err = db.QueryRow(ctx, `SELECT host(i.public_ip), host(a.destination_ip), a.state
+ FROM network_route_assignments a JOIN network_route_agent_ips i ON i.id = a.agent_ip_id
+ WHERE a.domain=$1`, domain).Scan(&address, &destination, &state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if address != "2001:db8::100" || destination != "2001:db8::200" || state != "pending" {
+		t.Fatalf("unexpected assignment %s to %s (%s)", address, destination, state)
+	}
+}

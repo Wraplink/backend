@@ -39,7 +39,7 @@ func (h Handler) ReportAssignment(w http.ResponseWriter, r *http.Request) {
 	report.Domain = strings.ToLower(strings.TrimSpace(report.Domain))
 	report.AgentID = strings.TrimSpace(report.AgentID)
 	ip := net.ParseIP(strings.TrimSpace(report.PublicIP))
-	if report.Domain == "" || report.AgentID == "" || ip == nil || ip.To4() == nil || report.Generation <= 0 {
+	if report.Domain == "" || report.AgentID == "" || ip == nil || report.Generation <= 0 {
 		http.Error(w, "invalid assignment identity", http.StatusBadRequest)
 		return
 	}
@@ -58,7 +58,7 @@ func (h Handler) ReportAssignment(w http.ResponseWriter, r *http.Request) {
 		  AND i.public_ip=$3::inet AND a.generation=$4
 		  AND ($5 <> 'active' OR (i.enabled=true AND i.last_seen_at > now() - $6::interval AND EXISTS (SELECT 1 FROM network_agent_health h WHERE h.id=i.agent_id AND h.status='online' AND h.last_seen_at > now() - $6::interval)))
 		  AND ($5='active' OR a.state<>$5 OR a.updated_at IS NULL)`,
-		report.Domain, report.AgentID, ip.To4().String(), report.Generation, state, fmt.Sprintf("%f seconds", offlineAfter.Seconds()))
+		report.Domain, report.AgentID, ip.String(), report.Generation, state, fmt.Sprintf("%f seconds", offlineAfter.Seconds()))
 	if err != nil {
 		http.Error(w, "assignment update failed", http.StatusInternalServerError)
 		return
@@ -70,7 +70,7 @@ func (h Handler) ReportAssignment(w http.ResponseWriter, r *http.Request) {
 			JOIN network_route_agent_ips i ON i.id=a.agent_ip_id
 			WHERE a.domain=$1 AND i.agent_id=$2 AND i.public_ip=$3::inet AND a.generation=$4
 			  AND ($5 <> 'active' OR (i.enabled=true AND i.last_seen_at > now() - $6::interval AND EXISTS (SELECT 1 FROM network_agent_health h WHERE h.id=i.agent_id AND h.status='online' AND h.last_seen_at > now() - $6::interval)))`,
-			report.Domain, report.AgentID, ip.To4().String(), report.Generation, state, fmt.Sprintf("%f seconds", offlineAfter.Seconds())).Scan(&current)
+			report.Domain, report.AgentID, ip.String(), report.Generation, state, fmt.Sprintf("%f seconds", offlineAfter.Seconds())).Scan(&current)
 		if err != nil || current != state {
 			http.Error(w, "stale or unknown assignment", http.StatusConflict)
 			return

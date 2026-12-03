@@ -42,11 +42,11 @@ func (h Handler) RegisterInventory(w http.ResponseWriter, r *http.Request) {
 	ips := make([]string, 0, len(req.PublicIPs))
 	for _, address := range req.PublicIPs {
 		ip := net.ParseIP(strings.TrimSpace(address))
-		if ip == nil || ip.To4() == nil {
-			http.Error(w, "invalid IPv4", http.StatusBadRequest)
+		if ip == nil {
+			http.Error(w, "invalid IP", http.StatusBadRequest)
 			return
 		}
-		address = ip.To4().String()
+		address = ip.String()
 		if !seen[address] {
 			seen[address] = true
 			ips = append(ips, address)

@@ -13,17 +13,20 @@ import (
 	"time"
 )
 
-// resolveOriginalIPv4s asks DNS Control to resolve the original A records.
-// Backend deployments behind a firewall never contact public DNS directly.
-// DNS Control's origin endpoint bypasses WrapLink's managed DNS policies.
-func resolveOriginalIPv4s(ctx context.Context, domain, configuredURL, configuredToken string) ([]string, error) {
+// resolveOriginalAddresses asks DNS Control for a single family of origin
+// addresses, bypassing managed DNS policies.
+func resolveOriginalAddresses(ctx context.Context, domain, configuredURL, configuredToken string, ipv6 bool) ([]string, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(configuredURL), "/")
 	token := strings.TrimSpace(configuredToken)
 	if baseURL == "" || token == "" {
 		return nil, errors.New("network.dns-control-url and network.dns-control-token are required for automatic route DNS")
 	}
 	payload, _ := json.Marshal(map[string]string{"domain": domain})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/dns/origin-ipv4", bytes.NewReader(payload))
+	path := "/api/v1/dns/origin-ipv4"
+	if ipv6 {
+		path = "/api/v1/dns/origin-ipv6"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -52,10 +55,10 @@ func resolveOriginalIPv4s(ctx context.Context, domain, configuredURL, configured
 	}
 	for i, address := range result.DestinationIPs {
 		ip := net.ParseIP(address)
-		if ip == nil || ip.To4() == nil {
-			return nil, errors.New("DNS Control returned invalid destination IPv4")
+		if ip == nil || (ip.To4() == nil) != ipv6 {
+			return nil, errors.New("DNS Control returned invalid destination IP")
 		}
-		result.DestinationIPs[i] = ip.To4().String()
+		result.DestinationIPs[i] = ip.String()
 	}
 	return result.DestinationIPs, nil
 }

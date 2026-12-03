@@ -29,7 +29,7 @@ func TestValidateSelectedIP(t *testing.T) {
 		{name: "automatic"},
 		{name: "matching address", body: `{"clientIp":"203.0.113.10"}`},
 		{name: "different address", body: `{"clientIp":"203.0.113.11"}`, code: "CLIENT_IP_MISMATCH"},
-		{name: "IPv6", body: `{"clientIp":"2001:db8::1"}`, code: "INVALID_CLIENT_IP"},
+		{name: "different IPv6 address family", body: `{"clientIp":"2001:db8::1"}`, code: "CLIENT_IP_MISMATCH"},
 		{name: "invalid", body: `{"clientIp":"203.0.113.999"}`, code: "INVALID_CLIENT_IP"},
 		{name: "trailing JSON", body: `{"clientIp":"203.0.113.10"}{}`, code: "INVALID_CLIENT_IP"},
 	} {
@@ -39,6 +39,13 @@ func TestValidateSelectedIP(t *testing.T) {
 				t.Fatalf("got %q, want %q", code, tc.code)
 			}
 		})
+	}
+}
+
+func TestValidateSelectedIPv6CanonicalAddress(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"clientIp":"2001:0db8:0:0::1"}`))
+	if code := validateSelectedIP(httptest.NewRecorder(), req, "2001:db8::1"); code != "" {
+		t.Fatalf("matching IPv6 address was rejected: %s", code)
 	}
 }
 

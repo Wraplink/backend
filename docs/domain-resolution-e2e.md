@@ -39,7 +39,7 @@ Edit the policy to `192.0.2.56`, save, wait for refresh, and repeat `dig`; the n
 
 - **Normal:** Queries go to local DNS upstreams, or to the configured parent DNS Control when all local upstreams fail.
 - **SNI hijack:** Requires an Edge Agent to report an active lease before DNS returns the agent IP; otherwise managed A queries fail closed (SERVFAIL).
-- **Full route:** Requires a valid IPv4 destination, TCP/UDP protocol, an Edge Agent, and an active route lease. Do not expect a routed answer until the dataplane reports readiness.
+- **Full route:** Requires a valid IPv4 or IPv6 destination and a dedicated edge IP in the same family, TCP/UDP protocol, an Edge Agent, and an active route lease. Do not expect a routed answer until the dataplane reports readiness.
 
 ## Troubleshooting
 
@@ -60,6 +60,12 @@ After applying migration `000035_route_assignment_revision.up.sql`, read the cur
 psql "$DATABASE_URL" -Atc "SELECT revision FROM network_domain_policy_revision WHERE singleton=TRUE"
 ```
 
-Create or modify a Full Route policy and ensure a healthy agent advertises a public IPv4 address. Reconcile the route assignment using the backend's normal workflow, then read the revision again. It must increase when `network_route_assignments` is inserted, updated, or deleted, even if `network_domain_policies` did not change. Verify the authenticated snapshot includes the effective assignment and generation; then verify DNS Control has consumed the new snapshot before expecting an active route DNS answer.
+Create or modify a Full Route policy and ensure a healthy agent advertises a public IP in the destination family. Reconcile the route assignment using the backend's normal workflow, then read the revision again. It must increase when `network_route_assignments` is inserted, updated, or deleted, even if `network_domain_policies` did not change. Verify the authenticated snapshot includes the effective assignment and generation; then verify DNS Control has consumed the new snapshot before expecting an active route DNS answer.
 
 If the route has no valid destination or no available agent IP, the snapshot may contain an unassigned route; DNS Control must not publish a route A record until the matching agent acknowledges its current lease generation. Never interpret a successful snapshot fetch as proof of dataplane readiness.
+
+## Verify a managed AAAA answer
+
+Use an entitled IPv6 client, an IPv6-capable DNS Control listener, and a test hostname with a known upstream AAAA record. For SNI hijack, wait for an agent with an IPv6 SNI listener to activate the lease. Query `A` and `AAAA` and compare the results with the assigned edge addresses. The AAAA answer must contain the edge address, and an A-only origin must give an empty AAAA response.
+
+For Full Route, assign a dedicated IPv6 edge address to an IPv6 origin. Before the agent acknowledges forwarding, verify that the managed name returns SERVFAIL. After acknowledgement, verify that AAAA returns the assigned IPv6 address and A returns an empty answer. Test authorized and unauthorized TCP and UDP traffic. Repeat with IPv4 inventory and an IPv4 origin to verify A.

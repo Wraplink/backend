@@ -37,7 +37,7 @@ func (r EdgeUsageReport) Validate(now time.Time) error {
 		}
 	}
 	ip := net.ParseIP(r.ClientIP)
-	if ip == nil || ip.To4() == nil || ip.String() != r.ClientIP {
+	if ip == nil || ip.String() != r.ClientIP {
 		return ErrInvalidEdgeUsage
 	}
 	if r.UploadedBytes > math.MaxInt64 || r.DownloadedBytes > math.MaxInt64 ||
