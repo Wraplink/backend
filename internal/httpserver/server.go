@@ -141,6 +141,8 @@ func NewRouter(
         r.Use(requireAuthMiddleware)
         monitor := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor))
         manage := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkManage))
+        monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
+        manage.Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
         monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
         monitor.Get("/dns-queries",dnsRegistryHandler.AdminDNSQueries)
         manage.Delete("/dns-queries",dnsRegistryHandler.AdminClearDNSQueries)
