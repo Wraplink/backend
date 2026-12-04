@@ -16,6 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const eligibleInventory = `i.enabled AND i.last_seen_at > now() - $1::interval
+ AND h.status = 'online' AND h.route_capacity > 0
+ AND h.last_seen_at > now() - $1::interval`
+
 // routeActivationTTL controls how long an acknowledged route can remain active
 // without another successful DNS Control report. Defaults to 90 seconds.
 func routeActivationTTL() time.Duration {
@@ -134,7 +138,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 	if err != nil {
 		return err
 	}
-	rows, err = tx.Query(ctx, `SELECT i.agent_id,host(i.public_ip) FROM network_route_agent_ips i JOIN network_agent_health h ON h.id=i.agent_id WHERE i.enabled=true AND i.last_seen_at > now() - $1::interval AND h.status='online' AND h.last_seen_at > now() - $1::interval ORDER BY i.agent_id,i.public_ip`, fmt.Sprintf("%f seconds", offlineAfter.Seconds()))
+	rows, err = tx.Query(ctx, `SELECT i.agent_id,host(i.public_ip) FROM network_route_agent_ips i JOIN network_agent_health h ON h.id=i.agent_id WHERE `+eligibleInventory+` ORDER BY i.agent_id,i.public_ip`, fmt.Sprintf("%f seconds", offlineAfter.Seconds()))
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -104,8 +105,11 @@ func (h Handler) RegisterInventory(w http.ResponseWriter, r *http.Request) {
 func (h Handler) AdminInventory(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), `SELECT i.agent_id,host(i.public_ip),i.enabled,i.last_seen_at,
  COALESCE(a.domain,''),COALESCE(a.state,'')
- FROM network_route_agent_ips i LEFT JOIN network_route_assignments a ON a.agent_ip_id=i.id
- ORDER BY i.agent_id,i.public_ip`)
+ FROM network_route_agent_ips i
+ JOIN network_agent_health h ON h.id=i.agent_id
+ LEFT JOIN network_route_assignments a ON a.agent_ip_id=i.id
+ WHERE `+eligibleInventory+`
+ ORDER BY i.agent_id,i.public_ip`, fmt.Sprintf("%f seconds", h.OfflineAfter.Seconds()))
 	if err != nil {
 		http.Error(w, "inventory query failed", 500)
 		return

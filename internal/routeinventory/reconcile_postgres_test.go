@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestReconcileKeepsCurrentDNSDestination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO network_agent_health(id) VALUES ($1)", id)
+	exec("INSERT INTO network_agent_health(id, route_capacity) VALUES ($1, 1)", id)
 	defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", id)
 	exec("INSERT INTO network_route_agent_ips(agent_id, public_ip, last_seen_at) VALUES ($1, '198.51.100.246', now())", id)
 	defer db.Exec(context.Background(), "DELETE FROM network_route_agent_ips WHERE agent_id=$1", id)
@@ -96,7 +97,7 @@ func TestReconcileAllocatesIPv6Route(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO network_agent_health(id) VALUES ($1)", id)
+	exec("INSERT INTO network_agent_health(id, route_capacity) VALUES ($1, 1)", id)
 	defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", id)
 	exec("INSERT INTO network_route_agent_ips(agent_id, public_ip, last_seen_at) VALUES ($1, '192.0.2.100', now()), ($1, '2001:db8::100', now())", id)
 	defer db.Exec(context.Background(), "DELETE FROM network_route_agent_ips WHERE agent_id=$1", id)
@@ -126,4 +127,31 @@ func TestReconcileAllocatesIPv6Route(t *testing.T) {
 	if address != "2001:db8::100" || destination != "2001:db8::200" || state != "pending" {
 		t.Fatalf("unexpected assignment %s to %s (%s)", address, destination, state)
 	}
+	handler := Handler{DB: db, ControlKey: "test", OfflineAfter: time.Minute, DNSControlURL: server.URL, DNSControlToken: "test"}
+	assertVisible := func(want bool) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.AdminInventory(response, httptest.NewRequest(http.MethodGet, "/", nil))
+		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "2001:db8::100") != want {
+			t.Fatalf("inventory visibility (wanted %t): %d %s", want, response.Code, response.Body)
+		}
+	}
+	assertVisible(true)
+	exec("UPDATE network_agent_health SET route_capacity=0 WHERE id=$1", id)
+	assertVisible(false)
+	exec("UPDATE network_agent_health SET route_capacity=1 WHERE id=$1", id)
+
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"agentId":"`+id+`","publicIps":[]}`))
+	request.Header.Set("X-Network-Control-Key", "test")
+	response := httptest.NewRecorder()
+	handler.RegisterInventory(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("withdraw inventory: %d %s", response.Code, response.Body)
+	}
+	assertVisible(false)
+	var count int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM network_route_assignments WHERE domain=$1", domain).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("withdrawn address still assigned: count=%d error=%v", count, err)
+	}
+
 }
