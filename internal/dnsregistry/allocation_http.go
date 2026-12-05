@@ -1,6 +1,10 @@
 package dnsregistry
 
-import "net/http"
+import (
+ "net/http"
+ "os"
+ "strings"
+)
 
 // SharedAllocationSnapshot is read-only and uses the existing internal
 // network control authentication. It does not expose lifecycle mutations.
@@ -13,4 +17,9 @@ func (h *Handler) SharedAllocationSnapshot(w http.ResponseWriter, r *http.Reques
  }
  w.Header().Set("Cache-Control", "no-store")
  writeJSON(w, http.StatusOK, snapshot)
+}
+
+// SharedAllocationsEnabled is deliberately opt-in during migration.
+func (h *Handler) SharedAllocationsEnabled() bool {
+ return h.Enabled() && h.db != nil && strings.EqualFold(strings.TrimSpace(os.Getenv("WRAPLINK_SHARED_ALLOCATIONS_ENABLED")), "true")
 }
