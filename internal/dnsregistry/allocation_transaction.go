@@ -40,14 +40,14 @@ func mutateAllocations(ctx context.Context, db allocationTransactionDB, mutate f
   SELECT 1 FROM network_allocations a
   JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
   JOIN network_agent_health h ON h.id = i.agent_id
-  JOIN dns_managed_domains d ON d.domain = r.domain
+  JOIN network_domain_policies d ON d.domain = r.domain
   WHERE a.domain = r.domain AND a.type = 'route' AND a.state = 'active'
    AND a.expires_at > clock_timestamp() AND a.generation = r.generation
    AND a.agent_id = i.agent_id AND a.address = i.public_ip
    AND a.destination_ip = r.destination_ip AND a.protocol = r.protocol
    AND a.destination_port_start = COALESCE(r.destination_port_start,0)
    AND a.destination_port_end = COALESCE(r.destination_port_end,0)
-   AND d.enabled AND d.mode = 'FULL_ROUTE' AND i.enabled
+   AND d.mode = 'route' AND i.enabled
    AND i.last_seen_at > now() - interval '2 minutes'
    AND h.status = 'online' AND h.last_seen_at > now() - interval '2 minutes'
  ) THEN 'active' ELSE 'pending' END, updated_at = now()
