@@ -39,9 +39,9 @@ func PollAllocations(ctx context.Context, db allocationTransactionDB, agentID st
      SELECT a.id FROM network_allocations a
      WHERE a.state = 'pending' AND a.type = $2
       AND (a.agent_id IS NULL OR a.agent_id = $1)
-      AND EXISTS (SELECT 1 FROM dns_managed_domains d
-       WHERE d.domain = a.domain AND d.enabled
-       AND d.mode = CASE WHEN $2 = 'sni' THEN 'SNI_HIJACK' ELSE 'FULL_ROUTE' END)
+      AND EXISTS (SELECT 1 FROM network_domain_policies d
+       WHERE d.domain = a.domain 
+       AND d.mode = CASE WHEN $2 = 'sni' THEN 'hijack' ELSE 'route' END)
      ORDER BY a.domain, a.id LIMIT $3
     ), assigned AS (
      UPDATE network_allocations a SET state = 'assigned', agent_id = $1,
@@ -77,8 +77,8 @@ func PollAllocations(ctx context.Context, db allocationTransactionDB, agentID st
 func assignSNIReplicas(ctx context.Context, tx pgx.Tx, agentID string, limit int, revision int64, duration time.Duration) ([]json.RawMessage, error) {
  rows, err := tx.Query(ctx, `
  WITH candidates AS (
-  SELECT DISTINCT d.domain FROM dns_managed_domains d
-  WHERE d.enabled AND d.mode = 'SNI_HIJACK'
+  SELECT DISTINCT d.domain FROM network_domain_policies d
+  WHERE d.mode = 'hijack'
    AND EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain
     AND a.type = 'sni' AND a.state = 'active' AND a.expires_at > clock_timestamp())
    AND NOT EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain
