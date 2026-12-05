@@ -28,3 +28,7 @@ The Backend, DNS Control and Edge Agent changes must be deployed as a coordinate
 ## Rollback
 
 Disable the Backend snapshot feature in DNS Control first if its snapshot feed fails. Roll back application versions as a coordinated set rather than leaving a Backend version that requires authoritative health paired with older Edge Agents that do not register. Preserve migration data during rollback unless a separate database rollback has been validated.
+
+## Shared allocation rollout
+
+For multiple DNS controllers, the optional backend lease authority additionally requires migration `000104_shared_allocations`, fresh agent health and individual edge credentials. Keep the feature disabled until all services are upgraded and staging validation is complete. See [shared allocation operations](shared-allocations.md) for the new lifecycle and coordinated migration link.

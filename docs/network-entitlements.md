@@ -1,6 +1,6 @@
 # Network entitlements
 
-The backend owns billing/account entitlement state only. It does not register edge nodes, choose an edge, allocate egress IPs, or program nftables/SNI routes.
+The backend owns billing/account entitlement state, agent health and route inventory. In optional shared allocation mode it also owns the lease lifecycle. Edge agents program nftables/SNI routes.
 
 ## User lifecycle
 
@@ -51,3 +51,7 @@ Only currently usable entitlements are included: the subscription must be active
 ## Migration history
 
 Migration `000015_edge_provisioning` remains in the repository because it may already have been applied by existing databases. Its runtime implementation is superseded and removed from the backend. Migration `000016_network_entitlements` introduces the replacement account-level entitlement model.
+
+## Shared allocation mode and entitlements
+
+Shared mode changes allocation ownership, not the client entitlement contract. Backend also manages agent health, route inventory and optional shared leases; edge agents still enforce dataplane authorization and DNS controllers still enforce DNS entitlements. A valid allocation does not grant client access. See [shared allocation operations](shared-allocations.md).

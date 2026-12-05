@@ -36,3 +36,7 @@ Do not mark a route active solely because it is allocated in the backend. An A o
 ## Address family selection
 
 An explicit destination selects its own family. For automatic destinations, Backend requests original A and AAAA records through the authenticated DNS Control origin endpoints. Each domain receives one assignment. If it has both origin families, Backend can retain either compatible family depending on the assigned inventory. Queries for the other family receive an empty answer after activation. Before activation, address queries receive SERVFAIL.
+
+## Shared allocation mode
+
+With `WRAPLINK_SHARED_ALLOCATIONS_ENABLED=true`, backend also owns the lease lifecycle. Route activation must match the assigned agent, public IP and generation. DNS controllers consume active leases from the backend snapshot instead of allocating independently. Existing route inventory remains authoritative. See [shared allocation operations](shared-allocations.md).
