@@ -34,6 +34,28 @@ func mutateAllocations(ctx context.Context, db allocationTransactionDB, mutate f
  if err := mutate(tx, revision); err != nil {
   return err
  }
+ // Keep route assignment status in the same transaction as lease changes.
+ if _, err := tx.Exec(ctx, `
+ UPDATE network_route_assignments r SET state = CASE WHEN EXISTS (
+  SELECT 1 FROM network_allocations a
+  JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
+  JOIN network_agent_health h ON h.id = i.agent_id
+  JOIN dns_managed_domains d ON d.domain = r.domain
+  WHERE a.domain = r.domain AND a.type = 'route' AND a.state = 'active'
+   AND a.expires_at > clock_timestamp() AND a.generation = r.generation
+   AND a.agent_id = i.agent_id AND a.address = i.public_ip
+   AND a.destination_ip = r.destination_ip AND a.protocol = r.protocol
+   AND a.destination_port_start = COALESCE(r.destination_port_start,0)
+   AND a.destination_port_end = COALESCE(r.destination_port_end,0)
+   AND d.enabled AND d.mode = 'FULL_ROUTE' AND i.enabled
+   AND i.last_seen_at > now() - interval '2 minutes'
+   AND h.status = 'online' AND h.last_seen_at > now() - interval '2 minutes'
+ ) THEN 'active' ELSE 'pending' END, updated_at = now()
+ WHERE r.state IN ('active','provisioning','pending')
+ AND (r.state = 'active' OR EXISTS (
+  SELECT 1 FROM network_allocations a WHERE a.domain=r.domain AND a.type='route' AND a.state='active'
+ ))
+ `); err != nil { return fmt.Errorf("synchronize route assignment status: %w",err) }
  if err := tx.Commit(ctx); err != nil {
   return fmt.Errorf("commit allocation mutation: %w", err)
  }
