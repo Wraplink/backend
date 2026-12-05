@@ -14,10 +14,10 @@ func ReconcileAllocations(ctx context.Context, db allocationTransactionDB) error
   _, err := tx.Exec(ctx, `
   DELETE FROM network_allocations a
   WHERE NOT EXISTS (
-   SELECT 1 FROM dns_managed_domains d
-   WHERE d.enabled AND d.domain = a.domain
-   AND ((d.mode = 'SNI_HIJACK' AND a.type = 'sni')
-    OR (d.mode = 'FULL_ROUTE' AND a.type = 'route' AND EXISTS (
+   SELECT 1 FROM network_domain_policies d
+   WHERE d.domain = a.domain
+   AND ((d.mode = 'hijack' AND a.type = 'sni')
+    OR (d.mode = 'route' AND a.type = 'route' AND EXISTS (
      SELECT 1 FROM network_route_assignments r
      JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
      WHERE r.domain = d.domain AND i.enabled AND r.state <> 'releasing'
@@ -34,8 +34,8 @@ func ReconcileAllocations(ctx context.Context, db allocationTransactionDB) error
   _, err = tx.Exec(ctx, `
   INSERT INTO network_allocations (id, domain, type, state, revision)
   SELECT gen_random_uuid(), d.domain, 'sni', 'pending', $1
-  FROM dns_managed_domains d
-  WHERE d.enabled AND d.mode = 'SNI_HIJACK'
+  FROM network_domain_policies d
+  WHERE d.mode = 'hijack'
     AND NOT EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain AND a.type = 'sni')
   ON CONFLICT DO NOTHING
   `, revision)
@@ -47,10 +47,10 @@ func ReconcileAllocations(ctx context.Context, db allocationTransactionDB) error
   SELECT gen_random_uuid(), d.domain, 'route', 'pending', i.agent_id, i.public_ip,
     r.generation, r.destination_ip, r.protocol, COALESCE(r.destination_port_start, 0),
     COALESCE(r.destination_port_end, 0), $1
-  FROM dns_managed_domains d
+  FROM network_domain_policies d
   JOIN network_route_assignments r ON r.domain = d.domain
   JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
-  WHERE d.enabled AND d.mode = 'FULL_ROUTE' AND i.enabled AND r.state <> 'releasing'
+  WHERE d.mode = 'route' AND i.enabled AND r.state <> 'releasing'
     AND NOT EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain AND a.type = 'route')
   ON CONFLICT DO NOTHING
   `, revision)
