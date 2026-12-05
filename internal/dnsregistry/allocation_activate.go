@@ -42,12 +42,12 @@ func ActivateAllocation(ctx context.Context, db allocationTransactionDB, a Alloc
     expires_at = clock_timestamp() + $9 * interval '1 second'
    WHERE a.id = $1 AND a.agent_id = $2 AND a.generation = $3
     AND a.state = 'assigned' AND a.expires_at > clock_timestamp()
-    AND EXISTS (SELECT 1 FROM dns_managed_domains d
-     WHERE d.domain = a.domain AND d.enabled
-     AND ((a.type = 'sni' AND d.mode = 'SNI_HIJACK'
+    AND EXISTS (SELECT 1 FROM network_domain_policies d
+     WHERE d.domain = a.domain 
+     AND ((a.type = 'sni' AND d.mode = 'hijack'
       AND NOT EXISTS (SELECT 1 FROM network_route_agent_ips i
        WHERE i.enabled AND (i.public_ip = $4::inet OR i.public_ip = $5::inet)))
-     OR (a.type = 'route' AND d.mode = 'FULL_ROUTE' AND a.address = $4::inet
+     OR (a.type = 'route' AND d.mode = 'route' AND a.address = $4::inet
       AND $5::inet IS NULL AND EXISTS (
        SELECT 1 FROM network_route_assignments r
        JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
