@@ -46,5 +46,4 @@ jobs:
       - name: Apply database migrations
         run: migrate -path migrations -database "$TEST_DATABASE_URL" up
       - name: Run shared allocation lifecycle integration tests
-        run: go test ./internal/dnsregistry -run '^TestShared(Route|SNI)LifecyclePostgres
- -count=1 -v
+        run: go test ./internal/dnsregistry -run '^TestShared(Route|SNI)LifecyclePostgres$' -count=1 -v
