@@ -25,9 +25,9 @@ func RenewAllocations(ctx context.Context, db allocationTransactionDB, agentID s
     SET expires_at = clock_timestamp() + $3 * interval '1 second', revision = $4
     WHERE a.id = $1 AND a.agent_id = $2 AND a.state = 'active'
      AND a.expires_at > clock_timestamp()
-     AND EXISTS (SELECT 1 FROM dns_managed_domains d WHERE d.domain = a.domain AND d.enabled
-      AND ((a.type = 'sni' AND d.mode = 'SNI_HIJACK')
-       OR (a.type = 'route' AND d.mode = 'FULL_ROUTE' AND EXISTS (
+     AND EXISTS (SELECT 1 FROM network_domain_policies d WHERE d.domain = a.domain 
+      AND ((a.type = 'sni' AND d.mode = 'hijack')
+       OR (a.type = 'route' AND d.mode = 'route' AND EXISTS (
         SELECT 1 FROM network_route_assignments r JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
         WHERE r.domain = a.domain AND r.generation = a.generation
          AND i.agent_id = a.agent_id AND i.public_ip = a.address AND i.enabled
