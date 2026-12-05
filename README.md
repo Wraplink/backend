@@ -149,3 +149,7 @@ Deploy in order: apply DB migration, deploy backend, deploy dns-control rule sup
 4. As an access administrator, open **Admin → Authentication** and enable **Allow Google registration and sign-in**. The setting defaults to off.
 
 Google sign-in sends new users to registration, where they must accept the agreements and select **Register with Google**. Google registration requires the current terms and privacy consent and uses the registration CAPTCHA when configured. Google accounts sign in using their Google identity. An email already in use cannot be registered with Google, and password reset is available only for accounts with password credentials. Turning the setting off blocks new Google sign-ins and registrations. Existing sessions continue until they expire or are revoked.
+
+## Shared allocation authority (opt-in)
+
+Backend can persist and manage SNI and Full Route leases for multiple DNS controllers. Apply migration `000104_shared_allocations` and keep `WRAPLINK_SHARED_ALLOCATIONS_ENABLED=false` until coordinated staging validation. See [shared allocation operations](docs/shared-allocations.md).
