@@ -62,9 +62,43 @@ func PollAllocations(ctx context.Context, db allocationTransactionDB, agentID st
    err = rows.Err()
    rows.Close()
    if err != nil { return err }
+   if item.kind == "sni" && len(leases) < limit {
+    replicas, err := assignSNIReplicas(ctx, tx, agentID, limit-len(leases), revision, duration)
+    if err != nil { return err }
+    leases = append(leases, replicas...)
+   }
   }
   return nil
  })
  if err != nil { return nil, err }
  return leases, nil
+}
+
+func assignSNIReplicas(ctx context.Context, tx pgx.Tx, agentID string, limit int, revision int64, duration time.Duration) ([]json.RawMessage, error) {
+ rows, err := tx.Query(ctx, `
+ WITH candidates AS (
+  SELECT DISTINCT d.domain FROM dns_managed_domains d
+  WHERE d.enabled AND d.mode = 'SNI_HIJACK'
+   AND EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain
+    AND a.type = 'sni' AND a.state = 'active' AND a.expires_at > clock_timestamp())
+   AND NOT EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain
+    AND a.type = 'sni' AND a.agent_id = $1 AND a.state IN ('assigned','active'))
+  ORDER BY d.domain LIMIT $2
+ ), assigned AS (
+  INSERT INTO network_allocations (id, domain, type, state, agent_id, revision, expires_at)
+  SELECT gen_random_uuid(), domain, 'sni', 'assigned', $1, $3,
+   clock_timestamp() + $4 * interval '1 second' FROM candidates
+  ON CONFLICT DO NOTHING RETURNING *
+ )
+ SELECT jsonb_strip_nulls(to_jsonb(a)) FROM assigned a ORDER BY a.domain
+ `, agentID, limit, revision, duration.Seconds())
+ if err != nil { return nil, err }
+ defer rows.Close()
+ leases := make([]json.RawMessage, 0)
+ for rows.Next() {
+  var payload []byte
+  if err := rows.Scan(&payload); err != nil { return nil, err }
+  leases = append(leases, json.RawMessage(payload))
+ }
+ return leases, rows.Err()
 }
