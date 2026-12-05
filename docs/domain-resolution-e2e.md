@@ -69,3 +69,7 @@ If the route has no valid destination or no available agent IP, the snapshot may
 Use an entitled IPv6 client, an IPv6-capable DNS Control listener, and a test hostname with a known upstream AAAA record. For SNI hijack, wait for an agent with an IPv6 SNI listener to activate the lease. Query `A` and `AAAA` and compare the results with the assigned edge addresses. The AAAA answer must contain the edge address, and an A-only origin must give an empty AAAA response.
 
 For Full Route, assign a dedicated IPv6 edge address to an IPv6 origin. Before the agent acknowledges forwarding, verify that the managed name returns SERVFAIL. After acknowledgement, verify that AAAA returns the assigned IPv6 address and A returns an empty answer. Test authorized and unauthorized TCP and UDP traffic. Repeat with IPv4 inventory and an IPv4 origin to verify A.
+
+## Shared allocation multi-controller smoke test
+
+In a disposable shared-mode deployment with migration 000104 applied, configure two registered DNS controllers with backend agent snapshots enabled. From an entitled client, query the same managed SNI and Full Route domains against each controller. Compare eligible address sets, restart one controller without restarting the edge, then verify recovery. Withdraw the policy and verify neither controller returns the withdrawn allocation. Test unauthorized clients and backend outage beyond the 15-second snapshot freshness window. See [shared allocation operations](shared-allocations.md).
