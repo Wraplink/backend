@@ -126,6 +126,7 @@ func NewRouter(
         r.Post("/api/v1/internal/network/agents/register", dnsRegistryHandler.RegisterAgent)
         r.Post("/api/v1/internal/network/agents/heartbeat", dnsRegistryHandler.HeartbeatAgent)
         r.Get("/api/v1/internal/network/agents/snapshot", dnsRegistryHandler.AgentSnapshot)
+        r.Get("/api/v1/internal/network/allocations/snapshot", dnsRegistryHandler.SharedAllocationSnapshot)
         r.Post("/api/v1/internal/network/route-agent-ips",routeInventoryHandler.RegisterInventory)
         r.Post("/api/v1/internal/network/route-assignments/report",routeInventoryHandler.ReportAssignment)
  r.Get("/api/v1/internal/network/managed-domains",dnsDomainsHandler.Snapshot)
