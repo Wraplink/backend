@@ -31,6 +31,7 @@ type subscriptionPayload struct{
 }
 
 func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
+ if job.Code=="SUPPORT_TICKET_CREATED"||job.Code=="SUPPORT_TICKET_REPLIED"{return s.sendSupport(ctx,job)}
  var payload subscriptionPayload
  if err:=json.Unmarshal(job.Payload,&payload);err!=nil||payload.SubscriptionID==uuid.Nil{return permanentFailure{errors.New("invalid subscription payload")}}
  var recipient,locale,plan,status string
