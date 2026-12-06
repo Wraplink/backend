@@ -111,3 +111,9 @@ func buildSMTPMessage(from, recipient *mail.Address, subject, body string) (stri
 		"Content-Type: text/plain; charset=UTF-8\r\n" +
 		"Content-Transfer-Encoding: 8bit\r\n\r\n" + body, nil
 }
+
+// SendDiscountEmail sends a private offer through the configured SMTP relay.
+func (s *SMTPSender) SendDiscountEmail(ctx context.Context,to,code,description string) error {
+ link:=strings.TrimRight(s.config.FrontendURL,"/")+"/market"
+ return s.send(ctx,to,"Your personal WrapLink discount","Your personal discount code: "+code+"\n"+description+"\n\nUse this code with your own account at "+link+"\n")
+}
