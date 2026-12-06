@@ -92,6 +92,7 @@ func NewRouter(
 	r.Get("/api/v1/plans", plansHandler.List)
 	r.Get("/api/v1/plans/{code}", plansHandler.Get)
  if emailAdmin!=nil {r.Route("/api/v1/admin/email-notifications",func(r chi.Router){r.Use(requireAuthMiddleware,paymentsHandler.SectionMiddleware(payments.PermissionEmailNotifications));emailAdmin.Routes(r)})}
+ if emailAdmin!=nil {r.Route("/api/v1/me/email-notifications",func(r chi.Router){r.Use(requireAuthMiddleware);r.Get("/preferences",emailAdmin.Preferences);r.Patch("/preferences/{code}",emailAdmin.SetPreference)})}
  r.Route("/api/v1/admin/plans",func(r chi.Router){r.Use(requireAuthMiddleware);r.Use(paymentsHandler.SectionMiddleware(payments.PermissionPlans));r.Get("/",plansHandler.AdminList);r.Put("/",plansHandler.AdminSave);r.Delete("/{code}",plansHandler.AdminRetire)})
 
 	if depositHandler.DevelopmentSettlementEnabled() {
