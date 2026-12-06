@@ -149,6 +149,7 @@ func main() {
  }
 
  // Optional user notification delivery is separate from authentication mail.
+ var emailAdmin *emailnotifications.AdminHandler
  if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
   transport,ok:=emailSender.(emailnotifications.Transport)
   if !ok {logger.Error("email notifications require SMTP transport");os.Exit(1)}
@@ -163,6 +164,7 @@ func main() {
   migrationErr:=store.Migrate(migrationCtx)
   cancelMigration()
   if migrationErr!=nil {logger.Error("email notification migration failed","error",migrationErr);os.Exit(1)}
+  emailAdmin=&emailnotifications.AdminHandler{Store:store}
   notificationCtx,cancelNotifications:=context.WithCancel(ctx)
   waitNotifications:=emailnotifications.Start(notificationCtx,store,emailnotifications.SubscriptionSender{Store:store,Transport:transport,FrontendURL:cfg.App.FrontendURL},interval,logger)
   defer func(){cancelNotifications();waitNotifications()}()
@@ -343,6 +345,7 @@ func main() {
 		passwordResetRateLimitMiddleware,
 		cors,
 		logger,
+        emailAdmin,
         onlineHandler,
         &networksessions.AgentHandler{Repository:onlineRepository},
 	)
