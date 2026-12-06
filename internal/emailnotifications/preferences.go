@@ -23,7 +23,7 @@ func(h AdminHandler) Preferences(w http.ResponseWriter,r *http.Request){
  items:=make([]map[string]any,0)
  for rows.Next(){var code,category string;var required,enabled,allowed bool
  if rows.Scan(&code,&category,&required,&enabled,&allowed)!=nil{fail(w,500,"could not read preferences");return}
- items=append(items,map[string]any{"code":code,"category":category,"enabled":enabled,"effectiveEnabled":allowed,"required":required})
+ items=append(items,map[string]any{"code":code,"category":category,"enabled":enabled,"effectiveEnabled":allowed,"required":required,"supported":Supported(code)})
  }
  if rows.Err()!=nil{fail(w,500,"could not read preferences");return}
  respond(w,200,map[string]any{"events":items})
