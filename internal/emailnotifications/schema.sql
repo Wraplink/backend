@@ -47,3 +47,5 @@ CREATE TABLE IF NOT EXISTS email_notification_delivery_attempts (
  created_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(outbox_id,attempt)
 );
+
+CREATE TABLE IF NOT EXISTS email_notification_test_cooldown (user_id uuid PRIMARY KEY,last_requested_at timestamptz NOT NULL);
