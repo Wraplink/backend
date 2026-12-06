@@ -93,4 +93,5 @@ func(h AdminHandler) Routes(r chi.Router){
  r.Put("/settings",h.SetSettings)
  r.Get("/statistics",h.Statistics)
  r.Get("/deliveries",h.Deliveries)
+ r.Get("/audit",h.Audit)
 }
