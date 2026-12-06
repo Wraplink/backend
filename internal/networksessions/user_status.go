@@ -2,6 +2,10 @@ package networksessions
 
 import (
  "net/http"
+ "context"
+ "encoding/json"
+ "fmt"
+ "github.com/google/uuid"
  "time"
 
  "backend/internal/requestcontext"
@@ -21,8 +25,14 @@ func (r *Repository) UserStatusHandler(w http.ResponseWriter, req *http.Request)
   http.Error(w, "authentication required", http.StatusUnauthorized)
   return
  }
+ status, err := r.userStatus(req.Context(), userID)
+ if err != nil { http.Error(w, "could not load session status", http.StatusInternalServerError); return }
+ writeJSON(w, http.StatusOK, status)
+}
+
+func (r *Repository) userStatus(ctx context.Context, userID uuid.UUID) (UserStatus,error) {
  var status UserStatus
- err := r.DB.QueryRow(req.Context(), `
+ err := r.DB.QueryRow(ctx, `
  SELECT
  (SELECT count(*) FROM network_sessions s
   WHERE s.user_id=$1 AND s.state='online'
@@ -39,9 +49,34 @@ func (r *Repository) UserStatusHandler(w http.ResponseWriter, req *http.Request)
   JOIN network_sessions s ON s.id=c.network_session_id
   WHERE s.user_id=$1 AND c.state='succeeded')
  `, userID).Scan(&status.OnlineSessions, &status.LastAdminDisconnectAt)
- if err != nil {
-  http.Error(w, "could not load session status", http.StatusInternalServerError)
-  return
+ return status,err
+}
+
+// UserStatusStream sends a bounded authenticated snapshot stream. Clients
+// reconnect using fresh credentials; no token is accepted in the URL.
+func (r *Repository) UserStatusStream(w http.ResponseWriter, req *http.Request) {
+ userID, ok := requestcontext.UserID(req.Context())
+ if !ok { http.Error(w,"authentication required",http.StatusUnauthorized); return }
+ controller := http.NewResponseController(w)
+ ctx,cancel := context.WithTimeout(req.Context(), 20*time.Second)
+ defer cancel()
+ status,err := r.userStatus(ctx,userID)
+ if err != nil { http.Error(w,"could not load session status",http.StatusInternalServerError); return }
+ w.Header().Set("Content-Type","text/event-stream")
+ w.Header().Set("Cache-Control","no-store")
+ w.Header().Set("X-Accel-Buffering","no")
+ ticker := time.NewTicker(3*time.Second)
+ defer ticker.Stop()
+ for {
+  payload,err := json.Marshal(status)
+  if err != nil { return }
+  if _,err = fmt.Fprintf(w,"data: %s\n\n",payload); err != nil { return }
+  if err = controller.Flush(); err != nil { return }
+  select {
+  case <-ctx.Done(): return
+  case <-ticker.C:
+   status,err = r.userStatus(ctx,userID)
+   if err != nil { return }
+  }
  }
- writeJSON(w, http.StatusOK, status)
 }
