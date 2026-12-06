@@ -31,6 +31,10 @@ func (r *Repository) UserStatusHandler(w http.ResponseWriter, req *http.Request)
 }
 
 func (r *Repository) userStatus(ctx context.Context, userID uuid.UUID) (UserStatus,error) {
+ // Bound pool acquisition and query execution so a saturated database
+ // cannot hold dashboard requests indefinitely.
+ ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+ defer cancel()
  var status UserStatus
  err := r.DB.QueryRow(ctx, `
  SELECT
