@@ -40,13 +40,17 @@ type discountAdminRequest struct {
 
 func (h *Handler) AdminListDiscounts(w http.ResponseWriter,r *http.Request){
  if !h.discountAdmin(w,r){return}
- rows,err:=h.service.repository.db.Query(r.Context(),`SELECT id,code,discount_type,discount_value,currency,active,starts_at,expires_at,max_redemptions,redemptions,created_at,assigned_user_id FROM discount_codes ORDER BY created_at DESC LIMIT 200`)
+ rows,err:=h.service.repository.db.Query(r.Context(),`SELECT d.id,d.code,d.discount_type,d.discount_value,d.currency,d.active,d.starts_at,d.expires_at,d.max_redemptions,d.redemptions,d.created_at,d.assigned_user_id,u.email,
+ (SELECT status FROM discount_email_attempts a WHERE a.discount_id=d.id ORDER BY attempted_at DESC,id DESC LIMIT 1),
+ (SELECT max(attempted_at) FROM discount_email_attempts a WHERE a.discount_id=d.id),
+ (SELECT count(*) FROM discount_email_attempts a WHERE a.discount_id=d.id)
+ FROM discount_codes d LEFT JOIN users u ON u.id=d.assigned_user_id ORDER BY d.created_at DESC LIMIT 200`)
  if err!=nil {writeJSONError(w,500,"database error");return};defer rows.Close()
  result:=make([]map[string]any,0)
  for rows.Next(){
- var id uuid.UUID;var code,typ string;var value int64;var currency *string;var active bool;var starts,expires *time.Time;var max *int;var used int;var created time.Time;var assigned *uuid.UUID
- if err=rows.Scan(&id,&code,&typ,&value,&currency,&active,&starts,&expires,&max,&used,&created,&assigned);err!=nil {writeJSONError(w,500,"database error");return}
- result=append(result,map[string]any{"id":id,"code":code,"discountType":typ,"discountValue":value,"currency":currency,"active":active,"startsAt":starts,"expiresAt":expires,"maxRedemptions":max,"redemptions":used,"createdAt":created,"assignedUserId":assigned})
+ var id uuid.UUID;var code,typ string;var value int64;var currency *string;var active bool;var starts,expires *time.Time;var max *int;var used int;var created time.Time;var assigned *uuid.UUID;var customerEmail,emailStatus *string;var lastEmailAt *time.Time;var emailAttempts int64
+ if err=rows.Scan(&id,&code,&typ,&value,&currency,&active,&starts,&expires,&max,&used,&created,&assigned,&customerEmail,&emailStatus,&lastEmailAt,&emailAttempts);err!=nil {writeJSONError(w,500,"database error");return}
+ result=append(result,map[string]any{"id":id,"code":code,"discountType":typ,"discountValue":value,"currency":currency,"active":active,"startsAt":starts,"expiresAt":expires,"maxRedemptions":max,"redemptions":used,"createdAt":created,"assignedUserId":assigned,"assignedUserEmail":customerEmail,"emailStatus":emailStatus,"lastEmailAt":lastEmailAt,"emailAttempts":emailAttempts})
  }
  if rows.Err()!=nil {writeJSONError(w,500,"database error");return}
  writeJSON(w,200,map[string]any{"discounts":result})
