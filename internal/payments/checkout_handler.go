@@ -42,7 +42,7 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
   "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions, assigned_user_id FROM discount_codes WHERE code=$1 AND active=true",
   code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses,&assigned)
  if err != nil {return discountQuote{},err}
- if assigned!=nil && *assigned!=userID {return discountQuote{},errors.New("discount unavailable")}
+ if !discountAvailableToUser(assigned,userID) {return discountQuote{},errors.New("discount unavailable")}
  now:=time.Now()
  if starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {return discountQuote{},errors.New("discount unavailable")}
  if typ=="percent" {q.DiscountMinor=percentageDiscount(amount,value)} else if discountCurrency==currency {q.DiscountMinor=value} else {return discountQuote{},errors.New("discount currency mismatch")}
@@ -88,7 +88,7 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
   var did uuid.UUID;var typ,dc string;var value int64;var starts,expires *time.Time;var maxUses *int;var uses int;var assigned *uuid.UUID
   err=tx.QueryRow(r.Context(),"SELECT id,discount_type,discount_value,COALESCE(currency,''),starts_at,expires_at,max_redemptions,redemptions,assigned_user_id FROM discount_codes WHERE code=$1 AND active=true FOR UPDATE",code).Scan(&did,&typ,&value,&dc,&starts,&expires,&maxUses,&uses,&assigned)
   now:=time.Now()
-  if err!=nil || assigned!=nil && *assigned!=userID || starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {writeJSONError(w,400,"discount unavailable");return}
+  if err!=nil || !discountAvailableToUser(assigned,userID) || starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {writeJSONError(w,400,"discount unavailable");return}
   if typ=="percent" {reduction=percentageDiscount(price,value)} else if dc==currency {reduction=value} else {writeJSONError(w,400,"discount currency mismatch");return}
   if reduction>price {reduction=price};discountID=&did
  }
@@ -124,4 +124,9 @@ func percentageDiscount(amount, basisPoints int64) int64 {
  n.Div(n, big.NewInt(10000))
  if !n.IsInt64() || n.Int64() > amount { return amount }
  return n.Int64()
+}
+
+// Public discounts have no assigned user; private discounts require an exact match.
+func discountAvailableToUser(assigned *uuid.UUID,userID uuid.UUID) bool {
+ return assigned==nil || *assigned==userID
 }
