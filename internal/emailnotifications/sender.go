@@ -1,0 +1,75 @@
+package emailnotifications
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "strings"
+ "time"
+
+ "github.com/google/uuid"
+ "github.com/jackc/pgx/v5"
+)
+
+type Transport interface {
+ SendNotification(context.Context,string,string,string)error
+}
+
+type SubscriptionSender struct {
+ Store Store
+ Transport Transport
+ FrontendURL string
+}
+
+type permanentFailure struct{error}
+func(permanentFailure)Permanent()bool{return true}
+
+type subscriptionPayload struct{
+ SubscriptionID uuid.UUID `json:"subscriptionId"`
+ ExpiresAt time.Time `json:"expiresAt"`
+}
+
+func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
+ var payload subscriptionPayload
+ if err:=json.Unmarshal(job.Payload,&payload);err!=nil||payload.SubscriptionID==uuid.Nil{return permanentFailure{errors.New("invalid subscription payload")}}
+ var recipient,locale,plan,status string
+ var verified,unlimited bool
+ var end time.Time
+ var used,quota int64
+ err:=s.Store.DB.QueryRow(ctx,`SELECT u.email,COALESCE(to_jsonb(u)->>'locale','fa'),u.email_verified,
+ p.plan_name,p.status,p.expires_at,p.used_bytes,p.data_limit_bytes,p.unlimited_bandwidth
+ FROM users u JOIN user_subscriptions p ON p.user_id=u.id
+ WHERE u.id=$1 AND p.id=$2 AND p.expires_at IS NOT NULL`,job.UserID,payload.SubscriptionID).
+ Scan(&recipient,&locale,&verified,&plan,&status,&end,&used,&quota,&unlimited)
+ if errors.Is(err,pgx.ErrNoRows){return permanentFailure{errors.New("subscription or recipient no longer exists")}}
+ if err!=nil{return err}
+ if !verified||!end.Equal(payload.ExpiresAt)||(status!="active"&&status!="expired"){return permanentFailure{errors.New("notification no longer applicable")}}
+ now:=time.Now()
+ if job.Code=="PLAN_EXPIRED" {
+ if end.After(now){return permanentFailure{errors.New("plan not expired")}}
+ }else if !end.After(now)||status!="active"{return permanentFailure{errors.New("reminder no longer applicable")}}
+ subject,body,err:=renderSubscription(job.Code,locale,plan,end,used,quota,unlimited,s.FrontendURL)
+ if err!=nil{return permanentFailure{err}}
+ return s.Transport.SendNotification(ctx,recipient,subject,body)
+}
+
+func renderSubscription(code,locale,plan string,end time.Time,used,quota int64,unlimited bool,frontend string)(string,string,error){
+ fa:=strings.HasPrefix(strings.ToLower(locale),"fa")
+ link:=strings.TrimRight(frontend,"/")+"/market"
+ if strings.HasPrefix(code,"BANDWIDTH_")&&strings.HasSuffix(code,"_PERCENT"){
+ var percent int64
+ if _,err:=fmt.Sscanf(code,"BANDWIDTH_%d_PERCENT",&percent);err!=nil||unlimited||quota<=0||!thresholdReached(used,quota,percent){return "","",errors.New("bandwidth reminder no longer applicable")}
+ if fa{return fmt.Sprintf("هشدار مصرف حجم ورپ‌لینک (%d%%)",percent),fmt.Sprintf("مصرف حجم بسته %s به حد هشدار %d درصد رسیده است.\nحجم مصرف‌شده: %.2f گیگابایت\nحجم بسته: %.2f گیگابایت\nمشاهده بسته‌ها: %s",plan,percent,float64(used)/1e9,float64(quota)/1e9,link),nil}
+ return fmt.Sprintf("WrapLink bandwidth warning (%d%%)",percent),fmt.Sprintf("Your %s plan has reached the %d%% usage threshold.\nUsed: %.2f GB\nQuota: %.2f GB\nView plans: %s",plan,percent,float64(used)/1e9,float64(quota)/1e9,link),nil
+ }
+ if code=="PLAN_EXPIRED"{
+ if fa{return "بسته ورپ‌لینک شما منقضی شد",fmt.Sprintf("اعتبار بسته %s به پایان رسیده است.\nخرید بسته: %s",plan,link),nil}
+ return "Your WrapLink plan has expired",fmt.Sprintf("Your %s plan has expired.\nView plans: %s",plan,link),nil
+ }
+ switch code{case "PLAN_EXPIRES_7_DAYS","PLAN_EXPIRES_3_DAYS","PLAN_EXPIRES_24_HOURS","PLAN_EXPIRES_1_HOUR":
+ if fa{return "یادآوری پایان اعتبار بسته ورپ‌لینک",fmt.Sprintf("اعتبار بسته %s به‌زودی پایان می‌یابد.\nزمان پایان (UTC): %s\nمشاهده بسته‌ها: %s",plan,end.UTC().Format("2006-01-02 15:04"),link),nil}
+ return "Your WrapLink plan expires soon",fmt.Sprintf("Your %s plan expires at %s UTC.\nView plans: %s",plan,end.UTC().Format("2006-01-02 15:04"),link),nil
+ }
+ return "","",errors.New("unsupported notification template")
+}
