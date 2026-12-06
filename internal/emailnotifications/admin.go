@@ -11,7 +11,7 @@ import (
  "github.com/go-chi/chi/v5"
 )
 
-type AdminHandler struct{ Store Store }
+type AdminHandler struct{ Store Store; Transport Transport }
 
 func respond(w http.ResponseWriter,status int,v any){
  w.Header().Set("Content-Type","application/json")
@@ -94,4 +94,5 @@ func(h AdminHandler) Routes(r chi.Router){
  r.Get("/statistics",h.Statistics)
  r.Get("/deliveries",h.Deliveries)
  r.Get("/audit",h.Audit)
+ r.Post("/test",h.TestEmail)
 }
