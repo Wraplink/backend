@@ -1,0 +1,77 @@
+package emailnotifications
+
+import (
+ "context"
+ "time"
+
+ "github.com/google/uuid"
+ "github.com/jackc/pgx/v5"
+)
+
+// ScanSubscriptions evaluates current accounting state without blocking traffic
+// ingestion. Only recently expired plans are considered to avoid historical spam.
+func (s Store) ScanSubscriptions(ctx context.Context) error {
+ rows,err:=s.DB.Query(ctx,`SELECT id,user_id FROM user_subscriptions
+ WHERE starts_at<=now() AND expires_at>now()-interval '24 hours'
+ AND status IN ('active','expired') ORDER BY id`)
+ if err!=nil{return err}
+ type candidate struct{id,user uuid.UUID}
+ var candidates []candidate
+ for rows.Next(){var c candidate;if err=rows.Scan(&c.id,&c.user);err!=nil{rows.Close();return err};candidates=append(candidates,c)}
+ err=rows.Err();rows.Close()
+ if err!=nil{return err}
+ for _,c:=range candidates{if err=s.scanSubscription(ctx,c.id,c.user);err!=nil{return err}}
+ return nil
+}
+
+func(s Store) scanSubscription(ctx context.Context,id,user uuid.UUID)error{
+ tx,err:=s.DB.Begin(ctx)
+ if err!=nil{return err}
+ defer tx.Rollback(ctx)
+ var start,end,now time.Time
+ var used,quota int64
+ var unlimited bool
+ err=tx.QueryRow(ctx,`SELECT starts_at,expires_at,now(),used_bytes,data_limit_bytes,unlimited_bandwidth
+ FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND starts_at<=now()
+ AND expires_at>now()-interval '24 hours' AND status IN ('active','expired') FOR UPDATE`,id,user).
+ Scan(&start,&end,&now,&used,&quota,&unlimited)
+ if err==pgx.ErrNoRows{return nil}
+ if err!=nil{return err}
+ key:=id.String()+":"+end.UTC().Format(time.RFC3339Nano)
+ payload:=map[string]any{"subscriptionId":id,"expiresAt":end,"usedBytes":used,"quotaBytes":quota}
+ if end.After(now){
+ if err=selectAndEnqueue(ctx,tx,user,BandwidthTriggers(key,0,used,quota,unlimited),payload);err!=nil{return err}
+ }
+ if err=selectAndEnqueue(ctx,tx,user,ExpirationTriggers(id.String(),start,end,now),payload);err!=nil{return err}
+ return tx.Commit(ctx)
+}
+
+// Once a higher-priority eligible event has been recorded, do not fall back
+// to older reminders on later scans. The subscription row lock serializes scans.
+func selectAndEnqueue(ctx context.Context,tx pgx.Tx,user uuid.UUID,triggers []Trigger,payload any)error{
+ for _,trigger:=range triggers{
+ event,_:=Lookup(trigger.Code)
+ var exists,allowed bool
+ err:=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM email_notification_outbox WHERE user_id=$1 AND event_code=$2 AND dedupe_key=$3),
+ COALESCE((SELECT enabled FROM email_notification_global WHERE singleton),false)
+ AND COALESCE((SELECT enabled FROM email_notification_settings WHERE event_code=$2),$4)
+ AND COALESCE((SELECT enabled FROM email_notification_preferences WHERE user_id=$1 AND event_code=$2),true)`,user,trigger.Code,trigger.Key,event.DefaultEnabled).Scan(&exists,&allowed)
+ if err!=nil{return err}
+ if exists{return nil}
+ if !allowed{continue}
+ _,err=EnqueueTx(ctx,tx,user,trigger.Code,trigger.Key,payload)
+ return err
+ }
+ return nil
+}
+
+// RunScanner performs an immediate scan and then polls at the supplied interval.
+func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
+ if interval<=0{interval=time.Minute}
+ ticker:=time.NewTicker(interval)
+ defer ticker.Stop()
+ for{
+ if err:=s.ScanSubscriptions(ctx);err!=nil{return err}
+ select{case <-ctx.Done():return ctx.Err();case <-ticker.C:}
+ }
+}
