@@ -37,10 +37,12 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
  var starts, expires *time.Time
  var maxUses *int
  var uses int
+ var assigned *uuid.UUID
  err = h.service.repository.db.QueryRow(r.Context(),
-  "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions FROM discount_codes WHERE code=$1 AND active=true",
-  code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses)
+  "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions, assigned_user_id FROM discount_codes WHERE code=$1 AND active=true",
+  code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses,&assigned)
  if err != nil {return discountQuote{},err}
+ if assigned!=nil && *assigned!=userID {return discountQuote{},errors.New("discount unavailable")}
  now:=time.Now()
  if starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {return discountQuote{},errors.New("discount unavailable")}
  if typ=="percent" {q.DiscountMinor=percentageDiscount(amount,value)} else if discountCurrency==currency {q.DiscountMinor=value} else {return discountQuote{},errors.New("discount currency mismatch")}
@@ -83,10 +85,10 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
  code:=strings.ToUpper(strings.TrimSpace(r.FormValue("discountCode")))
  var discountID *uuid.UUID;var reduction int64
  if code!="" {
-  var did uuid.UUID;var typ,dc string;var value int64;var starts,expires *time.Time;var maxUses *int;var uses int
-  err=tx.QueryRow(r.Context(),"SELECT id,discount_type,discount_value,COALESCE(currency,''),starts_at,expires_at,max_redemptions,redemptions FROM discount_codes WHERE code=$1 AND active=true FOR UPDATE",code).Scan(&did,&typ,&value,&dc,&starts,&expires,&maxUses,&uses)
+  var did uuid.UUID;var typ,dc string;var value int64;var starts,expires *time.Time;var maxUses *int;var uses int;var assigned *uuid.UUID
+  err=tx.QueryRow(r.Context(),"SELECT id,discount_type,discount_value,COALESCE(currency,''),starts_at,expires_at,max_redemptions,redemptions,assigned_user_id FROM discount_codes WHERE code=$1 AND active=true FOR UPDATE",code).Scan(&did,&typ,&value,&dc,&starts,&expires,&maxUses,&uses,&assigned)
   now:=time.Now()
-  if err!=nil || starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {writeJSONError(w,400,"discount unavailable");return}
+  if err!=nil || assigned!=nil && *assigned!=userID || starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {writeJSONError(w,400,"discount unavailable");return}
   if typ=="percent" {reduction=percentageDiscount(price,value)} else if dc==currency {reduction=value} else {writeJSONError(w,400,"discount currency mismatch");return}
   if reduction>price {reduction=price};discountID=&did
  }
