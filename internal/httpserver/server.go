@@ -192,6 +192,7 @@ func NewRouter(
 	r.Route("/api/v1/admin/payment-reviews", func(r chi.Router) {
         r.Use(requireAuthMiddleware)
         r.Get("/discounts", paymentsHandler.AdminListDiscounts)
+        r.Get("/discounts/customers", paymentsHandler.AdminDiscountCustomers)
         r.Post("/discounts", paymentsHandler.AdminCreateDiscount)
         r.Post("/discounts/{discountID}/disable", paymentsHandler.AdminDisableDiscount)
         r.Post("/discounts/{discountID}/send-email", paymentsHandler.AdminSendDiscountEmail)
