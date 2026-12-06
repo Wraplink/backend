@@ -2,6 +2,8 @@ package networksessions
 
 import (
  "context"
+ "encoding/json"
+ "backend/internal/requestcontext"
  "github.com/go-chi/chi/v5"
  "crypto/sha256"
  "net/http"
@@ -121,6 +123,8 @@ func TestPostgresConcurrentPendingDisconnects(t *testing.T) {
  var httpSessionID uuid.UUID
  if err:=db.QueryRow(ctx,`SELECT id FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2`,agent,"http-success-"+suffix).Scan(&httpSessionID);err!=nil {t.Fatal(err)}
  repository:=&Repository{DB:db}
+ before,err:=repository.userStatus(ctx,userID)
+ if err!=nil || before.OnlineSessions!=2 || before.LastAdminDisconnectAt!=nil {t.Fatalf("before disconnect: %+v %v",before,err)}
  command,err:=repository.SubmitDisconnect(ctx,httpSessionID,userID,"integration disconnect","http-"+suffix)
  if err!=nil {t.Fatalf("submit disconnect: %v",err)}
  pollReq:=httptest.NewRequest(http.MethodGet,"/api/v1/internal/network/sessions/commands",nil)
@@ -155,6 +159,16 @@ func TestPostgresConcurrentPendingDisconnects(t *testing.T) {
  if err:=db.QueryRow(ctx,`SELECT state FROM network_sessions WHERE id=$1`,httpSessionID).Scan(&sessionState);err!=nil {t.Fatal(err)}
  if err:=db.QueryRow(ctx,`SELECT state FROM network_disconnect_commands WHERE id=$1`,command.ID).Scan(&commandState);err!=nil {t.Fatal(err)}
  if sessionState!="disconnected" || commandState!="succeeded" {t.Fatalf("disconnect state mismatch: session=%s command=%s",sessionState,commandState)}
+ after,err:=repository.userStatus(ctx,userID)
+ if err!=nil || after.OnlineSessions!=1 || after.LastAdminDisconnectAt==nil {t.Fatalf("after disconnect: %+v %v",after,err)}
+ other,err:=repository.userStatus(ctx,uuid.New())
+ if err!=nil || other.OnlineSessions!=0 || other.LastAdminDisconnectAt!=nil {t.Fatalf("account isolation: %+v %v",other,err)}
+ streamCtx,stopStream:=context.WithCancel(requestcontext.WithUserID(ctx,userID))
+ defer stopStream()
+ streamWriter:=&cancelOnFlush{ResponseRecorder:httptest.NewRecorder(),cancel:stopStream}
+ repository.UserStatusStream(streamWriter,httptest.NewRequest(http.MethodGet,"/",nil).WithContext(streamCtx))
+ var snapshot UserStatus
+ if err:=json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(streamWriter.Body.String(),"data: "))),&snapshot);err!=nil || snapshot.OnlineSessions!=1 || snapshot.LastAdminDisconnectAt==nil || !snapshot.LastAdminDisconnectAt.Equal(*after.LastAdminDisconnectAt) {t.Fatalf("disconnect SSE snapshot: %s (%v)",streamWriter.Body.String(),err)}
  reportTx,err:=db.Begin(ctx)
  if err!=nil {t.Fatal(err)}
  defer reportTx.Rollback(context.Background())
