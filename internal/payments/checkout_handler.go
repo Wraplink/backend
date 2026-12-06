@@ -29,6 +29,10 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
   "SELECT price_minor, currency FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND status='pending_payment'",
   subscriptionID,userID).Scan(&amount,&currency)
  if err != nil { return discountQuote{},err }
+ return h.quoteDiscountAmount(r,userID,amount,currency,code)
+}
+
+func (h *Handler) quoteDiscountAmount(r *http.Request,userID uuid.UUID,amount int64,currency,code string)(discountQuote,error){
  q := discountQuote{PayableMinor:amount,Currency:currency}
  code = strings.ToUpper(strings.TrimSpace(code))
  if code == "" {return q,nil}
@@ -38,7 +42,7 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
  var maxUses *int
  var uses int
  var assigned *uuid.UUID
- err = h.service.repository.db.QueryRow(r.Context(),
+ err := h.service.repository.db.QueryRow(r.Context(),
   "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions, assigned_user_id FROM discount_codes WHERE code=$1 AND active=true",
   code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses,&assigned)
  if err != nil {return discountQuote{},err}
@@ -129,4 +133,15 @@ func percentageDiscount(amount, basisPoints int64) int64 {
 // Public discounts have no assigned user; private discounts require an exact match.
 func discountAvailableToUser(assigned *uuid.UUID,userID uuid.UUID) bool {
  return assigned==nil || *assigned==userID
+}
+
+// BasketDiscountQuote validates a single catalog plan without creating an order.
+func (h *Handler) BasketDiscountQuote(w http.ResponseWriter,r *http.Request){
+ userID,ok:=requestcontext.UserID(r.Context());if !ok {writeJSONError(w,401,"authentication required");return}
+ var body struct{PlanCode string `json:"planCode"`;Code string `json:"code"`}
+ if json.NewDecoder(http.MaxBytesReader(w,r.Body,4096)).Decode(&body)!=nil || strings.TrimSpace(body.Code)=="" {writeJSONError(w,400,"invalid request");return}
+ var amount int64;var currency string
+ if err:=h.service.repository.db.QueryRow(r.Context(),"SELECT price_minor,currency FROM plans WHERE code=$1 AND active AND archived_at IS NULL AND (publish_at IS NULL OR publish_at<=now())",body.PlanCode).Scan(&amount,&currency);err!=nil {writeJSONError(w,400,"plan unavailable");return}
+ q,err:=h.quoteDiscountAmount(r,userID,amount,currency,body.Code);if err!=nil {writeJSONError(w,400,"invalid or unavailable discount");return}
+ writeJSON(w,200,q)
 }

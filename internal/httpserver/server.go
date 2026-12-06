@@ -274,6 +274,7 @@ func NewRouter(
 		r.Get("/subscriptions/current", subscriptionsHandler.Current)
 		r.Delete("/subscriptions/{subscriptionID}", subscriptionsHandler.CancelPending)
 		r.Post("/subscriptions/{subscriptionID}/pay-with-wallet", paymentsHandler.PaySubscriptionWithWallet)
+		r.Post("/checkout/discount-quote", paymentsHandler.BasketDiscountQuote)
 		r.Post("/subscriptions/{subscriptionID}/discount-quote", paymentsHandler.DiscountQuote)
 		r.Post("/checkout/card-receipt", paymentsHandler.SubmitGroupedCardReceipt)
 		r.Post("/subscriptions/{subscriptionID}/card-receipt", paymentsHandler.SubmitCardReceipt)
