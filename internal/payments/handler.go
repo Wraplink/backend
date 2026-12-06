@@ -2,6 +2,7 @@ package payments
 
 import (
 	"encoding/json"
+ "context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 
 type Handler struct {
 	service *Service
+ discountMailer interface { SendDiscountEmail(context.Context,string,string,string) error }
 }
 
 func NewHandler(service *Service) *Handler {
@@ -24,6 +26,8 @@ func NewHandler(service *Service) *Handler {
 
 	return &Handler{service: service}
 }
+
+func (h *Handler) SetDiscountMailer(m interface { SendDiscountEmail(context.Context,string,string,string) error }) { h.discountMailer=m }
 
 func (h *Handler) Wallet(
 	w http.ResponseWriter,
