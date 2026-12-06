@@ -1,0 +1,49 @@
+CREATE TABLE IF NOT EXISTS email_notification_global (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ enabled boolean NOT NULL DEFAULT true
+);
+INSERT INTO email_notification_global(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS email_notification_settings (
+ event_code text PRIMARY KEY,
+ enabled boolean NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ updated_by uuid
+);
+CREATE TABLE IF NOT EXISTS email_notification_preferences (
+ user_id uuid NOT NULL,
+ event_code text NOT NULL,
+ enabled boolean NOT NULL,
+ PRIMARY KEY(user_id,event_code)
+);
+CREATE TABLE IF NOT EXISTS email_notification_settings_audit (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ event_code text NOT NULL,
+ enabled boolean NOT NULL,
+ actor_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS email_notification_outbox (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ user_id uuid NOT NULL,
+ event_code text NOT NULL,
+ dedupe_key text NOT NULL,
+ payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','sent','failed','suppressed')),
+ attempts integer NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+ available_at timestamptz NOT NULL DEFAULT now(),
+ lease_until timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ sent_at timestamptz,
+ UNIQUE(user_id,event_code,dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS email_notification_outbox_pending_idx ON email_notification_outbox(available_at,id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS email_notification_outbox_lease_idx ON email_notification_outbox(lease_until) WHERE status='processing';
+CREATE TABLE IF NOT EXISTS email_notification_delivery_attempts (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ outbox_id bigint NOT NULL REFERENCES email_notification_outbox(id) ON DELETE CASCADE,
+ attempt integer NOT NULL,
+ outcome text NOT NULL,
+ error_code text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(outbox_id,attempt)
+);
