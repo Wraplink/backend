@@ -107,7 +107,7 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  err=h.service.repository.db.QueryRow(r.Context(),`SELECT u.email,d.code,d.discount_type,d.discount_value,COALESCE(d.currency,''),d.expires_at
  FROM discount_codes d JOIN users u ON u.id=d.assigned_user_id
  WHERE d.id=$1 AND d.active AND u.email_verified AND u.account_status <> 'deleted'
- AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipient,&code,&typ,&value,&currency,&expires)
+ AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipient,&code,&typ,&value,&currency,&expires)
  if errors.Is(err,pgx.ErrNoRows){writeJSONError(w,409,"private discount or verified recipient unavailable");return}
  if err!=nil {writeJSONError(w,500,"database error");return}
  description:=fmt.Sprintf("Discount: %d minor units (%s)",value,currency)
@@ -135,8 +135,8 @@ func (h *Handler) AdminDiscountCustomers(w http.ResponseWriter,r *http.Request){
  if !h.discountAdmin(w,r){return}
  search:=strings.TrimSpace(r.URL.Query().Get("search"))
  if len(search)<2 || len(search)>200 {writeJSON(w,200,map[string]any{"users":[]any{}});return}
- rows,err:=h.service.repository.db.Query(r.Context(),`SELECT id,email,full_name,email_verified FROM users
- WHERE account_status <> 'deleted' AND (strpos(lower(email),lower($1))>0 OR strpos(lower(full_name),lower($1))>0)
+ rows,err:=h.service.repository.db.Query(r.Context(),`SELECT id,email,COALESCE(full_name,''),email_verified FROM users
+ WHERE account_status <> 'deleted' AND (strpos(lower(email),lower($1))>0 OR strpos(lower(COALESCE(full_name,'')),lower($1))>0)
  ORDER BY email,id LIMIT 20`,search)
  if err!=nil {writeJSONError(w,500,"database error");return};defer rows.Close()
  items:=make([]map[string]any,0)
