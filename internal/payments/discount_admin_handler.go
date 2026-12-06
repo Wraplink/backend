@@ -1,6 +1,7 @@
 package payments
 
 import (
+ "context"
  "encoding/json"
  "crypto/rand"
  "encoding/hex"
@@ -126,7 +127,10 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  if err=tx.Commit(r.Context());err!=nil {writeJSONError(w,500,"database error");return}
  sendErr:=h.discountMailer.SendDiscountEmail(r.Context(),recipient,code,description)
  status:="sent";if sendErr!=nil {status="failed"}
- if _,err=h.service.repository.db.Exec(r.Context(),"UPDATE discount_email_attempts SET status=$2 WHERE id=$1",attemptID,status);err!=nil {writeJSONError(w,500,"email attempt status unavailable");return}
+ // Persist the outcome even if the HTTP client disconnects during SMTP submission.
+ statusCtx,cancel:=context.WithTimeout(context.WithoutCancel(r.Context()),5*time.Second)
+ defer cancel()
+ if _,err=h.service.repository.db.Exec(statusCtx,"UPDATE discount_email_attempts SET status=$2 WHERE id=$1",attemptID,status);err!=nil {writeJSONError(w,500,"email attempt status unavailable");return}
  if sendErr!=nil {writeJSONError(w,502,"discount email could not be sent");return}
  writeJSON(w,200,map[string]any{"sent":true})
 }
