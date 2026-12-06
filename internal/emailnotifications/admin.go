@@ -34,7 +34,7 @@ func(h AdminHandler) Events(w http.ResponseWriter,r *http.Request){
  items:=make([]map[string]any,0)
  for _,event:=range Catalog(){
  enabled,ok:=overrides[event.Code];if !ok{enabled=event.DefaultEnabled}
- items=append(items,map[string]any{"code":event.Code,"category":event.Category,"enabled":enabled||event.Required,"required":event.Required,"defaultEnabled":event.DefaultEnabled})
+ items=append(items,map[string]any{"code":event.Code,"category":event.Category,"enabled":enabled||event.Required,"required":event.Required,"defaultEnabled":event.DefaultEnabled,"supported":Supported(event.Code)})
  }
  respond(w,200,map[string]any{"events":items})
 }
