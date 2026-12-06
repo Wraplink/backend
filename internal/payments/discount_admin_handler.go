@@ -109,3 +109,19 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  if err=h.discountMailer.SendDiscountEmail(r.Context(),recipient,code,description);err!=nil {writeJSONError(w,502,"discount email could not be sent");return}
  writeJSON(w,200,map[string]any{"sent":true})
 }
+
+func (h *Handler) AdminDiscountCustomers(w http.ResponseWriter,r *http.Request){
+ if !h.discountAdmin(w,r){return}
+ search:=strings.TrimSpace(r.URL.Query().Get("search"))
+ if len(search)<2 || len(search)>200 {writeJSON(w,200,map[string]any{"users":[]any{}});return}
+ rows,err:=h.service.repository.db.Query(r.Context(),`SELECT id,email,full_name,email_verified FROM users
+ WHERE account_status <> 'deleted' AND (strpos(lower(email),lower($1))>0 OR strpos(lower(full_name),lower($1))>0)
+ ORDER BY email,id LIMIT 20`,search)
+ if err!=nil {writeJSONError(w,500,"database error");return};defer rows.Close()
+ items:=make([]map[string]any,0)
+ for rows.Next(){var id uuid.UUID;var email,name string;var verified bool
+ if err=rows.Scan(&id,&email,&name,&verified);err!=nil {writeJSONError(w,500,"database error");return}
+ items=append(items,map[string]any{"id":id,"email":email,"name":name,"emailVerified":verified})}
+ if rows.Err()!=nil {writeJSONError(w,500,"database error");return}
+ writeJSON(w,200,map[string]any{"users":items})
+}
