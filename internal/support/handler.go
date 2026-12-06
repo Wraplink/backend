@@ -129,8 +129,20 @@ func(h *Handler) updateStatus(w http.ResponseWriter,r *http.Request,staff bool){
  tid,e:=uuid.Parse(chi.URLParam(r,"ticketID"));if e!=nil{fail(w,400,"invalid ticket ID");return}
  var b struct{Status string `json:"status"`};if json.NewDecoder(http.MaxBytesReader(w,r.Body,1024)).Decode(&b)!=nil{fail(w,400,"invalid request");return}
  if staff {if b.Status!="open"&&b.Status!="pending"&&b.Status!="resolved"&&b.Status!="closed"{fail(w,400,"invalid status");return}} else if b.Status!="closed"&&b.Status!="open"{fail(w,403,"invalid customer status");return}
- tag,e:=h.DB.Exec(r.Context(),"UPDATE support_tickets SET status=$3,updated_at=now() WHERE id=$1 AND ($2::boolean OR user_id=$4)",tid,staff,b.Status,id)
- if e!=nil{fail(w,500,"could not update ticket");return};if tag.RowsAffected()==0{fail(w,404,"ticket not found");return}
+ ctx:=r.Context()
+ tx,e:=h.DB.Begin(ctx);if e!=nil{fail(w,500,"database unavailable");return};defer tx.Rollback(ctx)
+ var previous string;var recipient uuid.UUID
+ e=tx.QueryRow(ctx,"SELECT status,user_id FROM support_tickets WHERE id=$1 AND ($2::boolean OR user_id=$3) FOR UPDATE",tid,staff,id).Scan(&previous,&recipient)
+ if e==pgx.ErrNoRows{fail(w,404,"ticket not found");return};if e!=nil{fail(w,500,"could not load ticket");return}
+ if previous!=b.Status{
+ _,e=tx.Exec(ctx,"UPDATE support_tickets SET status=$2,updated_at=now() WHERE id=$1",tid,b.Status)
+ if e==nil && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" && (b.Status=="resolved"||b.Status=="closed"){
+ code:="SUPPORT_TICKET_RESOLVED";if b.Status=="closed"{code="SUPPORT_TICKET_CLOSED"}
+ _,e=emailnotifications.EnqueueTx(ctx,tx,recipient,code,uuid.NewString(),map[string]any{"ticketId":tid})
+ }
+ if e!=nil{fail(w,500,"could not update ticket");return}
+ }
+ if tx.Commit(ctx)!=nil{fail(w,500,"could not save ticket");return}
  respond(w,200,map[string]string{"status":b.Status})
 }
 func(h *Handler) MyStatus(w http.ResponseWriter,r *http.Request){h.updateStatus(w,r,false)}
