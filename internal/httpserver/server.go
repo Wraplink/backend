@@ -280,6 +280,7 @@ func NewRouter(
 		r.Get("/dashboard", dashboardHandler.Summary)
 		if onlineHandler != nil && onlineHandler.Repository != nil {
 			r.Get("/network/session-status", onlineHandler.Repository.UserStatusHandler)
+			r.Get("/network/session-stream", onlineHandler.Repository.UserStatusStream)
 		}
 		r.Get("/network/access", networkHandler.Access)
 		r.Post("/network/diagnostics/{type}", networkHandler.Diagnostic)
