@@ -2,6 +2,8 @@ package payments
 
 import (
  "encoding/json"
+ "crypto/rand"
+ "encoding/hex"
  "fmt"
  "errors"
  "github.com/jackc/pgx/v5"
@@ -56,6 +58,7 @@ func (h *Handler) AdminCreateDiscount(w http.ResponseWriter,r *http.Request){
  dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));dec.DisallowUnknownFields()
  if err:=dec.Decode(&req);err!=nil {writeJSONError(w,400,"invalid discount payload");return}
  req.Code=strings.ToUpper(strings.TrimSpace(req.Code))
+ if req.Code=="" {var b [12]byte;if _,err:=rand.Read(b[:]);err!=nil {writeJSONError(w,500,"code generation failed");return};req.Code="WL-"+strings.ToUpper(hex.EncodeToString(b[:]))}
  if len(req.Code)<3 || len(req.Code)>64 || req.DiscountValue<=0 {writeJSONError(w,400,"invalid discount code or value");return}
  for _,ch:=range req.Code {if !(ch>='A'&&ch<='Z'||ch>='0'&&ch<='9'||ch=='_'||ch=='-'){writeJSONError(w,400,"code must use A-Z, 0-9, underscore or hyphen");return}}
  if req.DiscountType=="percent" {
@@ -106,7 +109,21 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  description:=fmt.Sprintf("Discount: %d minor units (%s)",value,currency)
  if typ=="percent" {description=fmt.Sprintf("Discount: %d.%02d%%",value/100,value%100)}
  if expires!=nil {description+="\nExpires: "+expires.UTC().Format(time.RFC3339)}
- if err=h.discountMailer.SendDiscountEmail(r.Context(),recipient,code,description);err!=nil {writeJSONError(w,502,"discount email could not be sent");return}
+ adminID,_:=requestcontext.UserID(r.Context())
+ attemptID:=uuid.New()
+ tx,err:=h.service.repository.db.Begin(r.Context())
+ if err!=nil {writeJSONError(w,500,"database error");return}
+ defer tx.Rollback(r.Context())
+ if _,err=tx.Exec(r.Context(),"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",id.String());err!=nil {writeJSONError(w,500,"database error");return}
+ var recent bool
+ if err=tx.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM discount_email_attempts WHERE discount_id=$1 AND attempted_at>now()-interval '60 seconds')",id).Scan(&recent);err!=nil {writeJSONError(w,500,"database error");return}
+ if recent {w.Header().Set("Retry-After","60");writeJSONError(w,429,"please wait before resending");return}
+ if _,err=tx.Exec(r.Context(),"INSERT INTO discount_email_attempts(id,discount_id,admin_id,status) VALUES($1,$2,$3,'pending')",attemptID,id,adminID);err!=nil {writeJSONError(w,500,"database error");return}
+ if err=tx.Commit(r.Context());err!=nil {writeJSONError(w,500,"database error");return}
+ sendErr:=h.discountMailer.SendDiscountEmail(r.Context(),recipient,code,description)
+ status:="sent";if sendErr!=nil {status="failed"}
+ if _,err=h.service.repository.db.Exec(r.Context(),"UPDATE discount_email_attempts SET status=$2 WHERE id=$1",attemptID,status);err!=nil {writeJSONError(w,500,"email attempt status unavailable");return}
+ if sendErr!=nil {writeJSONError(w,502,"discount email could not be sent");return}
  writeJSON(w,200,map[string]any{"sent":true})
 }
 
