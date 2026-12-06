@@ -194,6 +194,7 @@ func NewRouter(
         r.Get("/discounts", paymentsHandler.AdminListDiscounts)
         r.Post("/discounts", paymentsHandler.AdminCreateDiscount)
         r.Post("/discounts/{discountID}/disable", paymentsHandler.AdminDisableDiscount)
+        r.Post("/discounts/{discountID}/send-email", paymentsHandler.AdminSendDiscountEmail)
         r.Get("/cards", paymentsHandler.AdminListPaymentCards)
         r.Put("/methods/{method}", paymentsHandler.AdminSetPaymentMethod)
         r.Post("/cards", paymentsHandler.AdminCreatePaymentCard)
