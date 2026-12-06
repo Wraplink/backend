@@ -110,9 +110,9 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipient,&code,&typ,&value,&currency,&expires)
  if errors.Is(err,pgx.ErrNoRows){writeJSONError(w,409,"private discount or verified recipient unavailable");return}
  if err!=nil {writeJSONError(w,500,"database error");return}
- description:=fmt.Sprintf("Discount: %d minor units (%s)",value,currency)
- if typ=="percent" {description=fmt.Sprintf("Discount: %d.%02d%%",value/100,value%100)}
- if expires!=nil {description+="\nExpires: "+expires.UTC().Format(time.RFC3339)}
+ description:=fmt.Sprintf("مبلغ تخفیف / Discount: %d minor units (%s)",value,currency)
+ if typ=="percent" {description=fmt.Sprintf("درصد تخفیف / Discount: %d.%02d%%",value/100,value%100)}
+ if expires!=nil {description+="\nتاریخ انقضا / Expires: "+expires.UTC().Format(time.RFC3339)}
  adminID,_:=requestcontext.UserID(r.Context())
  attemptID:=uuid.New()
  tx,err:=h.service.repository.db.Begin(r.Context())
