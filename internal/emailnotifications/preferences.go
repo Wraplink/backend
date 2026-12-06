@@ -9,19 +9,23 @@ import (
 
 func(h AdminHandler) Preferences(w http.ResponseWriter,r *http.Request){
  user,ok:=requestcontext.UserID(r.Context());if !ok{fail(w,401,"authentication required");return}
- rows,err:=h.Store.DB.Query(r.Context(),`SELECT event_code,enabled FROM email_notification_preferences WHERE user_id=$1`,user)
- if err!=nil{fail(w,500,"could not load preferences");return}
- overrides:=map[string]bool{}
- for rows.Next(){var code string;var enabled bool;if rows.Scan(&code,&enabled)!=nil{rows.Close();fail(w,500,"could not read preferences");return};overrides[code]=enabled}
- err=rows.Err();rows.Close()
- if err!=nil{fail(w,500,"could not read preferences");return}
+ var codes,categories []string
+ var required,defaults []bool
+ for _,event:=range Catalog(){codes=append(codes,event.Code);categories=append(categories,event.Category);required=append(required,event.Required);defaults=append(defaults,event.DefaultEnabled)}
+ rows,err:=h.Store.DB.Query(r.Context(),`SELECT c.code,c.category,c.required,
+ COALESCE(p.enabled,c.category<>'promotion') OR c.required,
+ c.required OR (COALESCE(g.enabled,false) AND COALESCE(s.enabled,c.default_enabled) AND COALESCE(p.enabled,c.category<>'promotion'))
+ FROM unnest($2::text[],$3::text[],$4::boolean[],$5::boolean[]) WITH ORDINALITY AS c(code,category,required,default_enabled,ord)
+ LEFT JOIN email_notification_preferences p ON p.user_id=$1 AND p.event_code=c.code
+ LEFT JOIN email_notification_settings s ON s.event_code=c.code
+ LEFT JOIN email_notification_global g ON g.singleton ORDER BY c.ord`,user,codes,categories,required,defaults)
+ if err!=nil{fail(w,500,"could not load preferences");return};defer rows.Close()
  items:=make([]map[string]any,0)
- for _,event:=range Catalog(){
- enabled,exists:=overrides[event.Code];if !exists{enabled=event.Category!="promotion"}
- allowed,err:=h.Store.Allowed(r.Context(),user,event.Code)
- if err!=nil{fail(w,500,"could not evaluate preferences");return}
- items=append(items,map[string]any{"code":event.Code,"category":event.Category,"enabled":enabled||event.Required,"effectiveEnabled":allowed,"required":event.Required})
+ for rows.Next(){var code,category string;var required,enabled,allowed bool
+ if rows.Scan(&code,&category,&required,&enabled,&allowed)!=nil{fail(w,500,"could not read preferences");return}
+ items=append(items,map[string]any{"code":code,"category":category,"enabled":enabled,"effectiveEnabled":allowed,"required":required})
  }
+ if rows.Err()!=nil{fail(w,500,"could not read preferences");return}
  respond(w,200,map[string]any{"events":items})
 }
 
