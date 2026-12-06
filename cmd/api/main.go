@@ -164,7 +164,7 @@ func main() {
   migrationErr:=store.Migrate(migrationCtx)
   cancelMigration()
   if migrationErr!=nil {logger.Error("email notification migration failed","error",migrationErr);os.Exit(1)}
-  emailAdmin=&emailnotifications.AdminHandler{Store:store}
+  emailAdmin=&emailnotifications.AdminHandler{Store:store,Transport:transport}
   notificationCtx,cancelNotifications:=context.WithCancel(ctx)
   waitNotifications:=emailnotifications.Start(notificationCtx,store,emailnotifications.SubscriptionSender{Store:store,Transport:transport,FrontendURL:cfg.App.FrontendURL},interval,logger)
   defer func(){cancelNotifications();waitNotifications()}()
