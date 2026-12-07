@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+ "os"
+ "backend/internal/emailnotifications"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,5 +135,8 @@ func (h *AccountDeleteHandler) deleteAccount(ctx context.Context, userID uuid.UU
 	if _, err := tx.Exec(ctx, "INSERT INTO security_events (user_id, event_type) VALUES ($1, 'ACCOUNT_DELETED')", userID); err != nil {
 		return fmt.Errorf("record account deletion: %w", err)
 	}
-	return tx.Commit(ctx)
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"ACCOUNT_DELETION_REQUESTED",userID.String(),map[string]any{});err!=nil{return err}
+ }
+ return tx.Commit(ctx)
 }
