@@ -31,6 +31,7 @@ type subscriptionPayload struct{
 }
 
 func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
+ if job.Code=="ORDER_PAYMENT_FAILED"||job.Code=="PAYMENT_REFUNDED"{return s.sendPaymentOutcome(ctx,job)}
  if job.Code=="WALLET_LOW_BALANCE"{return s.sendLowWallet(ctx,job)}
  if job.Code=="NETWORK_IP_CHANGED"{return s.sendIPChanged(ctx,job)}
  if job.Code=="NETWORK_SESSION_DISCONNECTED"{return s.sendDisconnect(ctx,job)}
