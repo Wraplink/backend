@@ -2,6 +2,8 @@ package payments
 
 import (
  "context"
+ "os"
+ "backend/internal/emailnotifications"
  "encoding/json"
  "crypto/rand"
  "encoding/hex"
@@ -83,9 +85,15 @@ func (h *Handler) AdminCreateDiscount(w http.ResponseWriter,r *http.Request){
   if req.MaxRedemptions==nil {one:=1;req.MaxRedemptions=&one}
  }
  var id uuid.UUID
- err:=h.service.repository.db.QueryRow(r.Context(),`INSERT INTO discount_codes(code,discount_type,discount_value,currency,active,starts_at,expires_at,max_redemptions,assigned_user_id)
+ tx,err:=h.service.repository.db.Begin(r.Context())
+ if err!=nil{writeJSONError(w,500,"database error");return};defer tx.Rollback(r.Context())
+ err=tx.QueryRow(r.Context(),`INSERT INTO discount_codes(code,discount_type,discount_value,currency,active,starts_at,expires_at,max_redemptions,assigned_user_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,req.Code,req.DiscountType,req.DiscountValue,req.Currency,req.Active,req.StartsAt,req.ExpiresAt,req.MaxRedemptions,req.AssignedUserID).Scan(&id)
  if err!=nil {writeJSONError(w,409,"discount code already exists or could not be created");return}
+ if req.AssignedUserID!=nil && req.Active && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(r.Context(),tx,*req.AssignedUserID,"DISCOUNT_ASSIGNED",id.String(),map[string]any{"discountId":id});err!=nil{writeJSONError(w,500,"could not queue discount email");return}
+ }
+ if err=tx.Commit(r.Context());err!=nil{writeJSONError(w,500,"database error");return}
  writeJSON(w,201,map[string]any{"id":id,"code":req.Code})
 }
 
