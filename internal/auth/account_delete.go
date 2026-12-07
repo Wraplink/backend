@@ -136,6 +136,7 @@ func (h *AccountDeleteHandler) deleteAccount(ctx context.Context, userID uuid.UU
 		return fmt.Errorf("record account deletion: %w", err)
 	}
 	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=tx.Exec(ctx,"DELETE FROM email_notification_known_devices WHERE user_id=$1",userID);err!=nil{return err}
  if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"ACCOUNT_DELETION_REQUESTED",userID.String(),map[string]any{});err!=nil{return err}
  }
  return tx.Commit(ctx)
