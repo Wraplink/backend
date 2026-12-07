@@ -83,7 +83,7 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  defer ticker.Stop()
  for{
  for _,scan:=range []struct{name string;run func(context.Context)error}{
- {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},
+ {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},
  }{
  if ctx.Err()!=nil{return ctx.Err()}
  if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
@@ -124,6 +124,17 @@ func(s Store) ScanDiscounts(ctx context.Context)error{
  AND t.created_at>=now()-interval '24 hours'
  AND t.created_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton)
  AND NOT EXISTS (SELECT 1 FROM wallet_transactions newer WHERE newer.user_id=t.user_id AND newer.currency=t.currency AND newer.created_at>t.created_at)
+ ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
+ return err
+ }
+
+ // ScanPaymentOutcomes observes persisted terminal payment outcomes, not HTTP errors.
+ func(s Store) ScanPaymentOutcomes(ctx context.Context)error{
+ _,err:=s.DB.Exec(ctx,`INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
+ SELECT user_id,CASE WHEN status='failed' THEN 'ORDER_PAYMENT_FAILED' ELSE 'PAYMENT_REFUNDED' END,id::text,jsonb_build_object('paymentId',id)
+ FROM payments WHERE status IN ('failed','refunded') AND updated_at>=now()-interval '24 hours'
+ AND updated_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton)
+ AND (status='refunded' OR subscription_id IS NOT NULL)
  ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
  return err
  }
