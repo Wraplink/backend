@@ -35,6 +35,7 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  if job.Code=="PAYMENT_REJECTED"||job.Code=="PAYMENT_PENDING_REVIEW"|| (job.Code=="PAYMENT_APPROVED"&&(strings.HasPrefix(jobKeyHint(job.Payload),"receipt"))){return s.sendReceipt(ctx,job)}
  switch job.Code{case "ORDER_PAID","WALLET_DEBITED","WALLET_CREDITED","PAYMENT_APPROVED":return s.sendPayment(ctx,job)}
  if job.Code=="ORDER_CREATED"||job.Code=="ORDER_CANCELLED"||job.Code=="PLAN_ACTIVATED"||job.Code=="STARTER_PLAN_ACTIVATED"||job.Code=="FREE_PLAN_ACTIVATED"{return s.sendOrder(ctx,job)}
+ switch job.Code{case "DISCOUNT_ASSIGNED","DISCOUNT_EXPIRES_SOON","DISCOUNT_EXPIRED":return s.sendDiscount(ctx,job)}
  var payload subscriptionPayload
  if err:=json.Unmarshal(job.Payload,&payload);err!=nil||payload.SubscriptionID==uuid.Nil{return permanentFailure{errors.New("invalid subscription payload")}}
  var recipient,locale,plan,status string
