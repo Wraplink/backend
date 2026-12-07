@@ -81,6 +81,18 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  defer ticker.Stop()
  for{
  if err:=s.ScanSubscriptions(ctx);err!=nil{return err}
+ if err:=s.ScanDiscounts(ctx);err!=nil{return err}
  select{case <-ctx.Done():return ctx.Err();case <-ticker.C:}
  }
+}
+
+func(s Store) ScanDiscounts(ctx context.Context)error{
+ _,err:=s.DB.Exec(ctx,`INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
+ SELECT d.assigned_user_id,CASE WHEN d.expires_at<=now() THEN 'DISCOUNT_EXPIRED' ELSE 'DISCOUNT_EXPIRES_SOON' END,
+ d.id::text||':'||extract(epoch from d.expires_at)::text,jsonb_build_object('discountId',d.id)
+ FROM discount_codes d
+ WHERE d.assigned_user_id IS NOT NULL AND d.active AND d.expires_at>now()-interval '24 hours' AND d.expires_at<=now()+interval '24 hours'
+ AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)
+ ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
+ return err
 }
