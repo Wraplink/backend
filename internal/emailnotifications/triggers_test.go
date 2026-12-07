@@ -52,3 +52,19 @@ func TestExpirationTriggers(t *testing.T){
  renewed:=ExpirationTriggers("subscription",start,end.Add(time.Hour),end.Add(time.Hour))
  if old[0].Key==renewed[0].Key{t.Fatal("renewal must change occurrence key")}
 }
+
+func TestLowRemainingTrigger(t *testing.T){
+ for _,tc:=range []struct{name string;used,quota int64;unlimited,want bool}{
+ {"boundary",4_000_000_000,5_000_000_000,false,true},
+ {"above boundary",3_999_999_999,5_000_000_000,false,false},
+ {"exhausted",5_000_000_000,5_000_000_000,false,false},
+ {"over quota",6_000_000_000,5_000_000_000,false,false},
+ {"small plan",500_000_000,1_000_000_000,false,false},
+ {"unlimited",4_000_000_000,5_000_000_000,true,false},
+ {"invalid",-1,5_000_000_000,false,false},
+ }{t.Run(tc.name,func(t *testing.T){
+ got:=LowRemainingTrigger("period",tc.used,tc.quota,tc.unlimited)
+ if (len(got)==1)!=tc.want{t.Fatalf("got %+v",got)}
+ if len(got)>0&&(got[0].Code!="BANDWIDTH_LOW_REMAINING"||got[0].Key!="period"){t.Fatalf("got %+v",got)}
+ })}
+}
