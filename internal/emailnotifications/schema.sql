@@ -75,3 +75,12 @@ CREATE TABLE IF NOT EXISTS email_notification_publication_recipients (
 CREATE INDEX IF NOT EXISTS email_notification_publications_created_idx ON email_notification_publications(created_at DESC,id);
 
 CREATE INDEX IF NOT EXISTS email_notification_outbox_publication_idx ON email_notification_outbox(event_code,dedupe_key,status);
+
+-- Browser recognition is informational and never grants authentication privileges.
+CREATE TABLE IF NOT EXISTS email_notification_known_devices (
+ user_id uuid NOT NULL,
+ device_token_hash text NOT NULL,
+ first_seen_at timestamptz NOT NULL DEFAULT now(),
+ last_seen_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(user_id,device_token_hash)
+);
