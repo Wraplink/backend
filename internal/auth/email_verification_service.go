@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+ "os"
+ "backend/internal/emailnotifications"
 	"errors"
 	"fmt"
 	"net"
@@ -211,7 +213,10 @@ func (s *EmailVerificationService) Verify(
 		return fmt.Errorf("reserve starter offer after verification: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"EMAIL_VERIFIED",verificationID.String(),map[string]any{});err!=nil{return err}
+ }
+ if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf(
 			"commit email verification: %w",
 			err,
