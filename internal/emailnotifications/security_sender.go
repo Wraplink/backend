@@ -1,0 +1,14 @@
+package emailnotifications
+import("context";"errors";"strings";"github.com/jackc/pgx/v5")
+func(s SubscriptionSender) sendSecurity(ctx context.Context,job Job)error{
+ var recipient,locale string
+ err:=s.Store.DB.QueryRow(ctx,`SELECT email,COALESCE(to_jsonb(users)->>'locale','fa') FROM users WHERE id=$1 AND email_verified AND account_status<>'deleted'`,job.UserID).Scan(&recipient,&locale)
+ if errors.Is(err,pgx.ErrNoRows){return permanentFailure{err}};if err!=nil{return err}
+ subject,body:="WrapLink account security","Your account password has been changed. If you did not make this change, reset your password and contact support."
+ switch job.Code{case "PASSWORD_CHANGED":case "EMAIL_VERIFIED":subject,body="WrapLink email verified","Your email address has been verified successfully.";default:return permanentFailure{errors.New("unsupported security event")}}
+ if strings.HasPrefix(strings.ToLower(locale),"fa"){
+ subject,body="امنیت حساب ورپ‌لینک","رمز عبور حساب شما تغییر کرد. اگر این تغییر توسط شما انجام نشده است، رمز عبور خود را بازنشانی کنید و با پشتیبانی تماس بگیرید."
+ if job.Code=="EMAIL_VERIFIED"{subject,body="تأیید ایمیل ورپ‌لینک","نشانی ایمیل شما با موفقیت تأیید شد."}
+ }
+ return s.Transport.SendNotification(ctx,recipient,subject,body+"\n"+strings.TrimRight(s.FrontendURL,"/"))
+}
