@@ -84,3 +84,5 @@ CREATE TABLE IF NOT EXISTS email_notification_known_devices (
  last_seen_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(user_id,device_token_hash)
 );
+
+CREATE INDEX IF NOT EXISTS email_notification_known_devices_last_seen_idx ON email_notification_known_devices(last_seen_at);
