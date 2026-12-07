@@ -2,6 +2,11 @@ package emailnotifications
 
 import (
  "context"
+ "encoding/json"
+ "net/http/httptest"
+ "strings"
+ "backend/internal/requestcontext"
+ "github.com/go-chi/chi/v5"
  "errors"
  "os"
  "testing"
@@ -96,4 +101,48 @@ func TestNotificationOutboxIntegration(t *testing.T){
  if concurrentCalls.Load()!=1{t.Fatalf("concurrent sends: %d",concurrentCalls.Load())}
  assertStatus("concurrent","sent",1)
  worked,err:=w.RunOnce(ctx);if err!=nil||worked{t.Fatalf("expected empty queue: %v %v",worked,err)}
+ testPublications(t,ctx,s,actor)
+}
+
+func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
+ t.Helper()
+ _,err:=s.DB.Exec(ctx,"CREATE TABLE users(id uuid PRIMARY KEY,email_verified boolean NOT NULL,account_status text NOT NULL)")
+ if err!=nil{t.Fatal(err)}
+ a,b,c:=uuid.New(),uuid.New(),uuid.New()
+ _,err=s.DB.Exec(ctx,"INSERT INTO users VALUES($1,true,'active'),($2,true,'active'),($3,false,'active')",a,b,c)
+ if err!=nil{t.Fatal(err)}
+ router:=chi.NewRouter();AdminHandler{Store:s}.Routes(router)
+ request:=func(method,path,body string,who uuid.UUID)*httptest.ResponseRecorder{
+ req:=httptest.NewRequest(method,path,strings.NewReader(body)).WithContext(requestcontext.WithUserID(ctx,who))
+ rec:=httptest.NewRecorder();router.ServeHTTP(rec,req);return rec
+ }
+ draft:=func()string{
+ rec:=request("POST","/publications",`{"code":"SERVICE_ANNOUNCEMENT","audience":"all","userIds":[],"subjectFa":"موضوع","bodyFa":"متن","subjectEn":"Subject","bodyEn":"Body"}`,actor)
+ if rec.Code!=201{t.Fatalf("create: %d %s",rec.Code,rec.Body.String())}
+ var p struct{ID string;RecipientCount int}
+ if json.Unmarshal(rec.Body.Bytes(),&p)!=nil||p.RecipientCount!=2||p.ID==""{t.Fatalf("draft: %s",rec.Body.String())}
+ return p.ID
+ }
+ count:=func(id string,want int){
+ t.Helper();var n int
+ if err:=s.DB.QueryRow(ctx,"SELECT count(*) FROM email_notification_outbox WHERE dedupe_key=$1",id).Scan(&n);err!=nil||n!=want{t.Fatalf("jobs: %d want %d err %v",n,want,err)}
+ }
+ id:=draft();count(id,0)
+ confirm:=`{"confirm":true,"recipientCount":2}`
+ path:="/publications/"+id
+ if rec:=request("POST",path+"/confirm",confirm,uuid.New());rec.Code!=403{t.Fatalf("foreign confirm: %d",rec.Code)}
+ if rec:=request("POST",path+"/confirm",`{"confirm":true,"recipientCount":3}`,actor);rec.Code!=409{t.Fatalf("wrong count: %d",rec.Code)}
+ count(id,0)
+ var wg sync.WaitGroup
+ results:=make(chan int,8)
+ for i:=0;i<8;i++{wg.Add(1);go func(){defer wg.Done();results<-request("POST",path+"/confirm",confirm,actor).Code}()}
+ wg.Wait();close(results)
+ for status:=range results{if status!=202{t.Fatalf("concurrent confirmation: %d",status)}}
+ count(id,2)
+ if rec:=request("POST",path+"/cancel","",actor);rec.Code!=409{t.Fatalf("published cancellation: %d",rec.Code)}
+ id2:=draft();path2:="/publications/"+id2
+ if rec:=request("POST",path2+"/cancel","",actor);rec.Code!=200{t.Fatalf("draft cancellation: %d",rec.Code)}
+ if rec:=request("POST",path2+"/confirm",confirm,actor);rec.Code!=409{t.Fatalf("cancelled confirmation: %d",rec.Code)}
+ count(id2,0)
+ if rec:=request("GET","/publications","",actor);rec.Code!=200{t.Fatalf("history: %d %s",rec.Code,rec.Body.String())}
 }
