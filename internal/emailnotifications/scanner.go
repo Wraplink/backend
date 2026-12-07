@@ -32,23 +32,26 @@ func(s Store) scanSubscription(ctx context.Context,id,user uuid.UUID)error{
  var activated *time.Time
  var status string
  var activationEligible bool
+ var source string
  var used,quota int64
  var unlimited bool
- err=tx.QueryRow(ctx,`SELECT starts_at,expires_at,now(),used_bytes,data_limit_bytes,unlimited_bandwidth,activated_at,status,COALESCE(activated_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton),false)
+ err=tx.QueryRow(ctx,`SELECT starts_at,expires_at,now(),used_bytes,data_limit_bytes,unlimited_bandwidth,activated_at,status,COALESCE(activated_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton),false),COALESCE((SELECT source FROM free_plan_claims WHERE subscription_id=$1 AND user_id=$2 LIMIT 1),'')
  FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND starts_at<=now()
  AND expires_at>now()-interval '24 hours' AND status IN ('active','expired') FOR UPDATE`,id,user).
- Scan(&start,&end,&now,&used,&quota,&unlimited,&activated,&status,&activationEligible)
+ Scan(&start,&end,&now,&used,&quota,&unlimited,&activated,&status,&activationEligible,&source)
  if err==pgx.ErrNoRows{return nil}
  if err!=nil{return err}
  key:=id.String()+":"+end.UTC().Format(time.RFC3339Nano)
  payload:=map[string]any{"subscriptionId":id,"expiresAt":end,"usedBytes":used,"quotaBytes":quota}
- if activationEligible && activated!=nil && status=="active" && end.After(now){
+ if source!="starter" && source!="market" && activationEligible && activated!=nil && status=="active" && end.After(now){
  if _,err=EnqueueTx(ctx,tx,user,"PLAN_ACTIVATED",id.String()+":"+activated.UTC().Format(time.RFC3339Nano),map[string]any{"subscriptionId":id,"activatedAt":activated});err!=nil{return err}
  }
  if end.After(now){
  if err=selectAndEnqueue(ctx,tx,user,BandwidthTriggers(key,0,used,quota,unlimited),payload);err!=nil{return err}
  }
- if err=selectAndEnqueue(ctx,tx,user,ExpirationTriggers(id.String(),start,end,now),payload);err!=nil{return err}
+ expiry:=ExpirationTriggers(id.String(),start,end,now)
+ if source=="starter" && !end.After(now){expiry=[]Trigger{{Code:"STARTER_PLAN_EXPIRED",Key:key}}}
+ if err=selectAndEnqueue(ctx,tx,user,expiry,payload);err!=nil{return err}
  return tx.Commit(ctx)
 }
 
