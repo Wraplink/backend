@@ -5,9 +5,10 @@ func(s SubscriptionSender) sendSecurity(ctx context.Context,job Job)error{
  err:=s.Store.DB.QueryRow(ctx,`SELECT email,COALESCE(to_jsonb(users)->>'locale','fa') FROM users WHERE id=$1 AND email_verified AND account_status<>'deleted'`,job.UserID).Scan(&recipient,&locale)
  if errors.Is(err,pgx.ErrNoRows){return permanentFailure{err}};if err!=nil{return err}
  subject,body:="WrapLink account security","Your account password has been changed. If you did not make this change, reset your password and contact support."
- switch job.Code{case "PASSWORD_CHANGED":case "EMAIL_VERIFIED":subject,body="WrapLink email verified","Your email address has been verified successfully.";default:return permanentFailure{errors.New("unsupported security event")}}
+ switch job.Code{case "ACCOUNT_REGISTERED":subject,body="Welcome to WrapLink","Your account is ready. You can now sign in and explore available plans.";case "PASSWORD_CHANGED":case "EMAIL_VERIFIED":subject,body="WrapLink email verified","Your email address has been verified successfully.";default:return permanentFailure{errors.New("unsupported security event")}}
  if strings.HasPrefix(strings.ToLower(locale),"fa"){
  subject,body="امنیت حساب ورپ‌لینک","رمز عبور حساب شما تغییر کرد. اگر این تغییر توسط شما انجام نشده است، رمز عبور خود را بازنشانی کنید و با پشتیبانی تماس بگیرید."
+ if job.Code=="ACCOUNT_REGISTERED"{subject,body="به ورپ‌لینک خوش آمدید","حساب شما آماده است. اکنون می‌توانید وارد شوید و بسته‌های موجود را مشاهده کنید."}
  if job.Code=="EMAIL_VERIFIED"{subject,body="تأیید ایمیل ورپ‌لینک","نشانی ایمیل شما با موفقیت تأیید شد."}
  }
  return s.Transport.SendNotification(ctx,recipient,subject,body+"\n"+strings.TrimRight(s.FrontendURL,"/"))
