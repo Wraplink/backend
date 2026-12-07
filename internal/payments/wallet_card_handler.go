@@ -4,6 +4,8 @@ import (
  "io"
  "fmt"
  "encoding/json"
+ "os"
+ "backend/internal/emailnotifications"
  "net/http"
  "strings"
  "errors"
@@ -42,6 +44,9 @@ func(h *DepositHandler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request)
  if e!=nil{writeJSONError(w,409,"deposit request conflict");return}
  _,e=tx.Exec(r.Context(),"INSERT INTO wallet_card_receipts(deposit_id,user_id,payment_card_id,filename,content_type,receipt_bytes) VALUES($1,$2,$3,$4,$5,$6)",id,userID,cardID,header.Filename,typ,bytes)
  if e!=nil{writeJSONError(w,500,"could not store receipt");return}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,e=emailnotifications.EnqueueTx(r.Context(),tx,userID,"PAYMENT_PENDING_REVIEW","deposit:"+id.String(),map[string]any{"depositId":id});e!=nil{writeJSONError(w,500,"could not queue receipt email");return}
+ }
  if tx.Commit(r.Context())!=nil{writeJSONError(w,500,"could not submit receipt");return}
  writeJSON(w,201,map[string]any{"id":id,"status":"pending_review"})
 }
@@ -90,6 +95,11 @@ func(h *DepositHandler) DecideCardReceipt(w http.ResponseWriter,r *http.Request)
  if e!=nil||tag.RowsAffected()!=1{writeJSONError(w,409,"deposit already settled");return}
  tag,e=tx.Exec(r.Context(),"UPDATE wallet_card_receipts SET status='rejected',reviewer_id=$2,reviewed_at=now() WHERE id=$1 AND status='pending_review'",id,reviewer)
  if e!=nil||tag.RowsAffected()!=1{writeJSONError(w,409,"receipt already reviewed");return}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ var recipient uuid.UUID
+ if e=tx.QueryRow(r.Context(),"SELECT user_id FROM wallet_deposits WHERE id=$1",depositID).Scan(&recipient);e!=nil{writeJSONError(w,500,"database error");return}
+ if _,e=emailnotifications.EnqueueTx(r.Context(),tx,recipient,"PAYMENT_REJECTED","deposit:"+depositID.String(),map[string]any{"depositId":depositID});e!=nil{writeJSONError(w,500,"could not queue rejection email");return}
+ }
  if tx.Commit(r.Context())!=nil{writeJSONError(w,500,"database error");return}
  writeJSON(w,200,map[string]string{"status":"rejected"})
 }
