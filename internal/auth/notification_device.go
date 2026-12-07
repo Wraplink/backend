@@ -44,7 +44,8 @@ func(s *SessionService) recognizeNotificationDevice(ctx context.Context,userID u
  err:=func()error{
  tx,err:=s.db.Begin(ctx);if err!=nil{return err};defer tx.Rollback(ctx)
  var locked uuid.UUID
- if err=tx.QueryRow(ctx,"SELECT id FROM users WHERE id=$1 FOR UPDATE",userID).Scan(&locked);err!=nil{return err}
+ if err=tx.QueryRow(ctx,"SELECT id FROM users WHERE id=$1 AND account_status='active' FOR UPDATE",userID).Scan(&locked);err!=nil{return err}
+ if _,err=tx.Exec(ctx,"DELETE FROM email_notification_known_devices WHERE user_id=$1 AND last_seen_at < now()-interval '365 days'",userID);err!=nil{return err}
  hash:=token.Hash(value)
  var prior,known bool
  if err=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM email_notification_known_devices WHERE user_id=$1),
@@ -52,7 +53,7 @@ func(s *SessionService) recognizeNotificationDevice(ctx context.Context,userID u
  if _,err=tx.Exec(ctx,`INSERT INTO email_notification_known_devices(user_id,device_token_hash) VALUES($1,$2)
  ON CONFLICT(user_id,device_token_hash) DO UPDATE SET last_seen_at=now()`,userID,hash);err!=nil{return err}
  if prior&&!known{
- if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"NEW_DEVICE_LOGIN",hash,map[string]any{});err!=nil{return err}
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"NEW_DEVICE_LOGIN",uuid.NewString(),map[string]any{});err!=nil{return err}
  }
  return tx.Commit(ctx)
  }()
