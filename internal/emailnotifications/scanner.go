@@ -2,6 +2,7 @@ package emailnotifications
 
 import (
  "context"
+ "log/slog"
  "time"
 
  "github.com/google/uuid"
@@ -80,9 +81,12 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  ticker:=time.NewTicker(interval)
  defer ticker.Stop()
  for{
- if err:=s.ScanSubscriptions(ctx);err!=nil{return err}
- if err:=s.ScanDiscounts(ctx);err!=nil{return err}
- if err:=s.ScanDisconnects(ctx);err!=nil{return err}
+ for _,scan:=range []struct{name string;run func(context.Context)error}{
+ {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},
+ }{
+ if ctx.Err()!=nil{return ctx.Err()}
+ if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
+ }
  select{case <-ctx.Done():return ctx.Err();case <-ticker.C:}
  }
 }
