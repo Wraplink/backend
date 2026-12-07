@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+ "os"
+ "backend/internal/emailnotifications"
 	"errors"
 	"fmt"
 
@@ -187,7 +189,10 @@ func (r *PasswordResetRepository) Confirm(
 		)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"PASSWORD_CHANGED",uuid.NewString(),map[string]any{});err!=nil{return uuid.Nil,err}
+ }
+ if err := tx.Commit(ctx); err != nil {
 		return uuid.Nil, fmt.Errorf(
 			"commit password reset: %w",
 			err,
