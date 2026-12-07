@@ -31,6 +31,7 @@ type subscriptionPayload struct{
 }
 
 func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
+ if publicationCode(job.Code){return s.sendAdminMessage(ctx,job)}
  if job.Code=="ADMIN_MESSAGE_RECEIVED"{return s.sendAdminMessage(ctx,job)}
  if job.Code=="ORDER_PAYMENT_FAILED"||job.Code=="PAYMENT_REFUNDED"{return s.sendPaymentOutcome(ctx,job)}
  if job.Code=="WALLET_LOW_BALANCE"{return s.sendLowWallet(ctx,job)}
