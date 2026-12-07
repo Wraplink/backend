@@ -4,6 +4,8 @@ import (
 	"backend/internal/legal"
 	"backend/internal/user"
 	"context"
+ "os"
+ "backend/internal/emailnotifications"
 	"errors"
 	"strings"
 
@@ -94,7 +96,10 @@ func (h *GoogleAuthHandler) account(ctx context.Context, profile googleProfile, 
 	`, account.ID, req.IPAddress, req.UserAgent); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err:=emailnotifications.EnqueueTx(ctx,tx,account.ID,"ACCOUNT_REGISTERED",account.ID.String(),map[string]any{});err!=nil{return nil,err}
+ }
+ if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return &account, nil
