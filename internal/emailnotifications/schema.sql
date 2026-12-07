@@ -86,3 +86,7 @@ CREATE TABLE IF NOT EXISTS email_notification_known_devices (
 );
 
 CREATE INDEX IF NOT EXISTS email_notification_known_devices_last_seen_idx ON email_notification_known_devices(last_seen_at);
+
+-- Extend the existing constraint for consent-gated promotional publications.
+ALTER TABLE email_notification_publications DROP CONSTRAINT IF EXISTS email_notification_publications_event_code_check;
+ALTER TABLE email_notification_publications ADD CONSTRAINT email_notification_publications_event_code_check CHECK(event_code IN ('SERVICE_ANNOUNCEMENT','NETWORK_MAINTENANCE_SCHEDULED','NETWORK_MAINTENANCE_COMPLETED','TERMS_UPDATED','PRIVACY_POLICY_UPDATED','SERVICE_FEATURE_AVAILABLE','PROMOTION_AVAILABLE','SPECIAL_OFFER'));
