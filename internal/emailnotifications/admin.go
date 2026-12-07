@@ -98,4 +98,5 @@ func(h AdminHandler) Routes(r chi.Router){
  r.Post("/messages",h.PublishMessage)
  r.Post("/publications",h.CreatePublication)
  r.Get("/publications/{id}",h.PublicationPreview)
+ r.Post("/publications/{id}/confirm",h.ConfirmPublication)
 }
