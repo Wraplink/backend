@@ -216,6 +216,9 @@ func (s *EmailVerificationService) Verify(
 	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
  if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"EMAIL_VERIFIED",verificationID.String(),map[string]any{});err!=nil{return err}
  }
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"ACCOUNT_REGISTERED",userID.String(),map[string]any{});err!=nil{return err}
+ }
  if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf(
 			"commit email verification: %w",
