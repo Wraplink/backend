@@ -82,6 +82,7 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  for{
  if err:=s.ScanSubscriptions(ctx);err!=nil{return err}
  if err:=s.ScanDiscounts(ctx);err!=nil{return err}
+ if err:=s.ScanDisconnects(ctx);err!=nil{return err}
  select{case <-ctx.Done():return ctx.Err();case <-ticker.C:}
  }
 }
@@ -96,3 +97,15 @@ func(s Store) ScanDiscounts(ctx context.Context)error{
  ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
  return err
 }
+
+ // ScanDisconnects uses durable agent acknowledgements, not command submissions.
+ func(s Store) ScanDisconnects(ctx context.Context)error{
+ _,err:=s.DB.Exec(ctx,`INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
+ SELECT ns.user_id,'NETWORK_SESSION_DISCONNECTED',c.id::text,jsonb_build_object('commandId',c.id)
+ FROM network_disconnect_commands c JOIN network_sessions ns ON ns.id=c.network_session_id
+ WHERE c.state='succeeded' AND ns.user_id IS NOT NULL AND c.actor_user_id<>ns.user_id
+ AND c.acknowledged_at>=now()-interval '24 hours'
+ AND c.acknowledged_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton)
+ ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
+ return err
+ }
