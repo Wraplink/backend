@@ -65,5 +65,7 @@ func (s Store) Allowed(ctx context.Context,userID uuid.UUID,code string)(bool,er
  COALESCE((SELECT enabled FROM email_notification_global WHERE singleton),false)
  AND COALESCE((SELECT enabled FROM email_notification_settings WHERE event_code=$2),$3)
  AND COALESCE((SELECT enabled FROM email_notification_preferences WHERE user_id=$1 AND event_code=$2),$4)`,userID,code,event.DefaultEnabled,event.Category!="promotion").Scan(&allowed)
+ if err!=nil||!allowed||event.Category!="promotion"{return allowed,err}
+ err=s.DB.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND NOT marketing_consent)`,userID).Scan(&allowed)
  return allowed,err
 }
