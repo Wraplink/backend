@@ -5,6 +5,8 @@ import (
  "errors"
  "os"
  "testing"
+ "sync/atomic"
+ "sync"
  "time"
 
  "github.com/google/uuid"
@@ -62,5 +64,36 @@ func TestNotificationOutboxIntegration(t *testing.T){
  if _,err=db.Exec(ctx,"UPDATE email_notification_outbox SET available_at=now() WHERE dedupe_key='retry'");err!=nil{t.Fatal(err)}
  sendErr=nil;run();assertStatus("retry","sent",2)
  enqueue("permanent");sendErr=permanentFailure{errors.New("invalid recipient")};run();assertStatus("permanent","failed",1)
+ sendErr=nil
+ enqueue("user-disabled")
+ if _,err=db.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,'BANDWIDTH_80_PERCENT',false)",user);err!=nil{t.Fatal(err)}
+ run();assertStatus("user-disabled","suppressed",1)
+ if _,err=db.Exec(ctx,"DELETE FROM email_notification_preferences WHERE user_id=$1",user);err!=nil{t.Fatal(err)}
+ enqueue("global-disabled")
+ if _,err=db.Exec(ctx,"UPDATE email_notification_global SET enabled=false");err!=nil{t.Fatal(err)}
+ run();assertStatus("global-disabled","suppressed",1)
+ allowed,err=s.Allowed(ctx,user,"PASSWORD_RESET_REQUESTED");if err!=nil||!allowed{t.Fatalf("required event blocked: %v %v",allowed,err)}
+ if _,err=db.Exec(ctx,"UPDATE email_notification_global SET enabled=true");err!=nil{t.Fatal(err)}
+ enqueue("exhausted");sendErr=errors.New("temporary")
+ for i:=1;i<=maxAttempts;i++{
+ if _,err=db.Exec(ctx,"UPDATE email_notification_outbox SET available_at=now() WHERE dedupe_key='exhausted'");err!=nil{t.Fatal(err)}
+ run()
+ status:="pending";if i==maxAttempts{status="failed"}
+ assertStatus("exhausted",status,i)
+ }
+ sendErr=nil
+ enqueue("expired-lease")
+ if _,err=db.Exec(ctx,"UPDATE email_notification_outbox SET status='processing',lease_until=now()-interval '1 second' WHERE dedupe_key='expired-lease'");err!=nil{t.Fatal(err)}
+ run();assertStatus("expired-lease","sent",1)
+ enqueue("concurrent")
+ var concurrentCalls atomic.Int32
+ cw:=Worker{Store:s,Sender:testSender(func(context.Context,Job)error{concurrentCalls.Add(1);return nil})}
+ var wg sync.WaitGroup
+ errs:=make(chan error,8)
+ for i:=0;i<8;i++{wg.Add(1);go func(){defer wg.Done();_,err:=cw.RunOnce(ctx);errs<-err}()}
+ wg.Wait();close(errs)
+ for err:=range errs{if err!=nil{t.Fatal(err)}}
+ if concurrentCalls.Load()!=1{t.Fatalf("concurrent sends: %d",concurrentCalls.Load())}
+ assertStatus("concurrent","sent",1)
  worked,err:=w.RunOnce(ctx);if err!=nil||worked{t.Fatalf("expected empty queue: %v %v",worked,err)}
 }
