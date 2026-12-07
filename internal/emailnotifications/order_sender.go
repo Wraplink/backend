@@ -25,6 +25,9 @@ func(s SubscriptionSender) sendOrder(ctx context.Context,job Job)error{
  subject,message,label:="WrapLink order created","Your order has been created.","Plan"
  switch job.Code{
  case "ORDER_CREATED":
+ case "STARTER_PLAN_ACTIVATED","FREE_PLAN_ACTIVATED":
+ subject,message="WrapLink free plan activated","Your free subscription has been activated."
+ if job.Code=="STARTER_PLAN_ACTIVATED"{subject,message="WrapLink starter plan activated","Your starter trial has been activated."}
  case "PLAN_ACTIVATED":
  if status!="active"||activated==nil||p.ActivatedAt==nil||!activated.Equal(*p.ActivatedAt){return permanentFailure{errors.New("activation no longer applicable")}}
  subject,message="WrapLink plan activated","Your subscription is now active."
@@ -37,6 +40,8 @@ func(s SubscriptionSender) sendOrder(ctx context.Context,job Job)error{
  label="طرح";subject,message="ثبت سفارش ورپ‌لینک","سفارش شما ثبت شد."
  if job.Code=="ORDER_CANCELLED"{subject,message="لغو سفارش ورپ‌لینک","سفارش شما لغو شد."}
  if job.Code=="PLAN_ACTIVATED"{subject,message="فعال‌سازی اشتراک ورپ‌لینک","اشتراک شما فعال شد."}
+ if job.Code=="STARTER_PLAN_ACTIVATED"{subject,message="فعال‌سازی طرح آغازین ورپ‌لینک","طرح آغازین شما فعال شد."}
+ if job.Code=="FREE_PLAN_ACTIVATED"{subject,message="فعال‌سازی طرح رایگان ورپ‌لینک","طرح رایگان شما فعال شد."}
  }
  return s.Transport.SendNotification(ctx,recipient,subject,fmt.Sprintf("%s\nWL-%d\n%s: %s\n%s",message,number,label,plan,strings.TrimRight(s.FrontendURL,"/")))
 }
