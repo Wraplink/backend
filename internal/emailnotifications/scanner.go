@@ -49,6 +49,7 @@ func(s Store) scanSubscription(ctx context.Context,id,user uuid.UUID)error{
  }
  if end.After(now){
  if err=selectAndEnqueue(ctx,tx,user,BandwidthTriggers(key,0,used,quota,unlimited),payload);err!=nil{return err}
+ if err=selectAndEnqueue(ctx,tx,user,LowRemainingTrigger(key,used,quota,unlimited),payload);err!=nil{return err}
  }
  expiry:=ExpirationTriggers(id.String(),start,end,now)
  if source=="starter" && !end.After(now){expiry=[]Trigger{{Code:"STARTER_PLAN_EXPIRED",Key:key}}}
