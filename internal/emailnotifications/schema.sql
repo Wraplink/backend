@@ -55,3 +55,21 @@ CREATE TABLE IF NOT EXISTS email_notification_activation_epoch (
  starts_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO email_notification_activation_epoch(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+
+-- Publication records are separate from individual delivery attempts.
+CREATE TABLE IF NOT EXISTS email_notification_publications (
+ id uuid PRIMARY KEY,
+ actor_id uuid NOT NULL,
+ event_code text NOT NULL CHECK(event_code IN ('SERVICE_ANNOUNCEMENT','NETWORK_MAINTENANCE_SCHEDULED','NETWORK_MAINTENANCE_COMPLETED','TERMS_UPDATED','PRIVACY_POLICY_UPDATED','SERVICE_FEATURE_AVAILABLE')),
+ payload jsonb NOT NULL,
+ audience text NOT NULL CHECK(audience IN ('selected','all')),
+ status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','queued','completed','cancelled')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ published_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS email_notification_publication_recipients (
+ publication_id uuid NOT NULL REFERENCES email_notification_publications(id) ON DELETE CASCADE,
+ user_id uuid NOT NULL,
+ PRIMARY KEY(publication_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS email_notification_publications_created_idx ON email_notification_publications(created_at DESC,id);
