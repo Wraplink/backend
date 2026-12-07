@@ -2,6 +2,8 @@ package payments
 
 import (
  "encoding/json"
+ "os"
+ "backend/internal/emailnotifications"
  "errors"
  "io"
  "math/big"
@@ -97,6 +99,9 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
  if discountID!=nil {
   _,err=tx.Exec(r.Context(),"UPDATE discount_codes SET redemptions=redemptions+1 WHERE id=$1",*discountID);if err!=nil {writeJSONError(w,500,"database error");return}
   _,err=tx.Exec(r.Context(),"INSERT INTO discount_redemptions(discount_id,user_id,subscription_id,amount_minor) VALUES($1,$2,$3,$4)",*discountID,userID,id,reduction);if err!=nil {writeJSONError(w,500,"database error");return}
+ }
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(r.Context(),tx,userID,"PAYMENT_PENDING_REVIEW","receipt:"+receiptID.String(),map[string]any{"receiptId":receiptID});err!=nil{writeJSONError(w,500,"could not queue receipt email");return}
  }
  if err=tx.Commit(r.Context());err!=nil {writeJSONError(w,500,"database error");return}
  writeJSON(w,http.StatusCreated,map[string]any{"id":receiptID,"status":"pending_review","discountMinor":reduction,"payableMinor":price-reduction,"currency":currency})
