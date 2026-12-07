@@ -71,6 +71,11 @@ func jobKeyHint(payload json.RawMessage)string{
 func renderSubscription(code,locale,plan string,end time.Time,used,quota int64,unlimited bool,frontend string)(string,string,error){
  fa:=strings.HasPrefix(strings.ToLower(locale),"fa")
  link:=strings.TrimRight(frontend,"/")+"/market"
+ if code=="BANDWIDTH_LOW_REMAINING"{
+ if !lowRemainingEligible(used,quota,unlimited){return "","",errors.New("remaining quota warning no longer applicable")}
+ if fa{return "هشدار حجم باقی‌مانده ورپ‌لینک",fmt.Sprintf("حجم باقی‌مانده بسته %s به %.2f گیگابایت رسیده است.\\nمشاهده بسته‌ها: %s",plan,float64(quota-used)/1e9,link),nil}
+ return "WrapLink low remaining data",fmt.Sprintf("Your %s plan has %.2f GB remaining.\\nView plans: %s",plan,float64(quota-used)/1e9,link),nil
+ }
  if strings.HasPrefix(code,"BANDWIDTH_")&&strings.HasSuffix(code,"_PERCENT"){
  var percent int64
  if _,err:=fmt.Sscanf(code,"BANDWIDTH_%d_PERCENT",&percent);err!=nil||unlimited||quota<=0||!thresholdReached(used,quota,percent){return "","",errors.New("bandwidth reminder no longer applicable")}
