@@ -25,10 +25,10 @@ func TestNotificationDeviceRecognition(t *testing.T){
  cfg,err:=pgxpool.ParseConfig(dsn);if err!=nil{t.Fatal(err)}
  cfg.ConnConfig.RuntimeParams["search_path"]=name
  db,err:=pgxpool.NewWithConfig(ctx,cfg);if err!=nil{t.Fatal(err)};defer db.Close()
- if _,err=db.Exec(ctx,"CREATE TABLE users(id uuid PRIMARY KEY)");err!=nil{t.Fatal(err)}
+ if _,err=db.Exec(ctx,"CREATE TABLE users(id uuid PRIMARY KEY,account_status text NOT NULL DEFAULT 'active')");err!=nil{t.Fatal(err)}
  if err=(emailnotifications.Store{DB:db}).Migrate(ctx);err!=nil{t.Fatal(err)}
  user:=uuid.New()
- if _,err=db.Exec(ctx,"INSERT INTO users VALUES($1)",user);err!=nil{t.Fatal(err)}
+ if _,err=db.Exec(ctx,"INSERT INTO users(id) VALUES($1)",user);err!=nil{t.Fatal(err)}
  service:=NewSessionService(db)
  a,err:=newNotificationDevice();if err!=nil{t.Fatal(err)}
  b,err:=newNotificationDevice();if err!=nil{t.Fatal(err)}
@@ -53,4 +53,15 @@ func TestNotificationDeviceRecognition(t *testing.T){
  assertCounts(2,1)
  var raw int
  if err:=db.QueryRow(ctx,"SELECT count(*) FROM email_notification_known_devices WHERE device_token_hash IN ($1,$2)",a,b).Scan(&raw);err!=nil||raw!=0{t.Fatalf("raw identifier persisted: %d %v",raw,err)}
+ if _,err=db.Exec(ctx,"UPDATE email_notification_known_devices SET last_seen_at=now()-interval '366 days' WHERE user_id=$1",user);err!=nil{t.Fatal(err)}
+ if err=(emailnotifications.Store{DB:db}).CleanupKnownDevices(ctx);err!=nil{t.Fatal(err)}
+ assertCounts(0,1)
+ service.recognizeNotificationDevice(ctx,user,a)
+ service.recognizeNotificationDevice(ctx,user,b)
+ assertCounts(2,2)
+ if _,err=db.Exec(ctx,"UPDATE users SET account_status='deleted' WHERE id=$1",user);err!=nil{t.Fatal(err)}
+ if err=(emailnotifications.Store{DB:db}).CleanupKnownDevices(ctx);err!=nil{t.Fatal(err)}
+ assertCounts(0,2)
+ service.recognizeNotificationDevice(ctx,user,a)
+ assertCounts(0,2)
 }
