@@ -15,7 +15,7 @@ import (
 
 func publicationCode(code string)bool{
  switch code{
- case "SERVICE_ANNOUNCEMENT","NETWORK_MAINTENANCE_SCHEDULED","NETWORK_MAINTENANCE_COMPLETED","TERMS_UPDATED","PRIVACY_POLICY_UPDATED","SERVICE_FEATURE_AVAILABLE":return true
+ case "PROMOTION_AVAILABLE","SPECIAL_OFFER","SERVICE_ANNOUNCEMENT","NETWORK_MAINTENANCE_SCHEDULED","NETWORK_MAINTENANCE_COMPLETED","TERMS_UPDATED","PRIVACY_POLICY_UPDATED","SERVICE_FEATURE_AVAILABLE":return true
  };return false
 }
 
@@ -43,6 +43,7 @@ func(h AdminHandler) CreatePublication(w http.ResponseWriter,r *http.Request){
  id:=uuid.New()
  _,err=tx.Exec(ctx,"INSERT INTO email_notification_publications(id,actor_id,event_code,payload,audience) VALUES($1,$2,$3,$4::jsonb,$5)",id,actor,b.Code,string(data),b.Audience)
  if err!=nil{fail(w,500,"could not create publication");return}
+ event,_:=Lookup(b.Code)
  tag,err:=tx.Exec(ctx,`INSERT INTO email_notification_publication_recipients(publication_id,user_id)
  SELECT $1,id FROM users WHERE account_status='active' AND email_verified
  AND ($2='all' OR id=ANY($3::uuid[])) ORDER BY id LIMIT 10001`,id,b.Audience,b.UserIDs)
