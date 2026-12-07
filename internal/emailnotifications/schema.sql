@@ -73,3 +73,5 @@ CREATE TABLE IF NOT EXISTS email_notification_publication_recipients (
  PRIMARY KEY(publication_id,user_id)
 );
 CREATE INDEX IF NOT EXISTS email_notification_publications_created_idx ON email_notification_publications(created_at DESC,id);
+
+CREATE INDEX IF NOT EXISTS email_notification_outbox_publication_idx ON email_notification_outbox(event_code,dedupe_key,status);
