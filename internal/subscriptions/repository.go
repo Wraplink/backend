@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+ "os"
+ "backend/internal/emailnotifications"
 	"time"
 
 	"github.com/google/uuid"
@@ -112,8 +114,11 @@ func (r *Repository) CreatePending(
 	`
 
 	var result Subscription
+ tx,err:=r.db.Begin(ctx)
+ if err!=nil{return nil,fmt.Errorf("begin order creation: %w",err)}
+ defer tx.Rollback(ctx)
 
-	err := r.db.QueryRow(
+ err = tx.QueryRow(
 		ctx,
 		query,
 		params.UserID,
@@ -154,7 +159,11 @@ func (r *Repository) CreatePending(
 		return nil, fmt.Errorf("create pending subscription: %w", err)
 	}
 
-	return &result, nil
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,params.UserID,"ORDER_CREATED",result.ID.String(),map[string]any{"subscriptionId":result.ID});err!=nil{return nil,fmt.Errorf("queue order email: %w",err)}
+ }
+ if err=tx.Commit(ctx);err!=nil{return nil,fmt.Errorf("commit order: %w",err)}
+ return &result, nil
 }
 
 func (r *Repository) ListByUser(
@@ -326,10 +335,13 @@ func (r *Repository) CancelPending(
           AND NOT EXISTS (SELECT 1 FROM card_transfer_receipts WHERE subscription_id = $1 AND status = 'pending_review')
 	`
 
-	result, err := r.db.Exec(
-		ctx,
-		query,
-		subscriptionID,
+	tx,err:=r.db.Begin(ctx)
+ if err!=nil{return false,err}
+ defer tx.Rollback(ctx)
+ result, err := tx.Exec(
+        ctx,
+        query,
+        subscriptionID,
 		userID,
 		StatusCancelled,
 		StatusPendingPayment,
@@ -338,7 +350,12 @@ func (r *Repository) CancelPending(
 		return false, fmt.Errorf("cancel pending subscription: %w", err)
 	}
 
-	return result.RowsAffected() == 1, nil
+	changed:=result.RowsAffected()==1
+ if changed&&os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"ORDER_CANCELLED",subscriptionID.String(),map[string]any{"subscriptionId":subscriptionID});err!=nil{return false,fmt.Errorf("queue cancellation email: %w",err)}
+ }
+ if err=tx.Commit(ctx);err!=nil{return false,err}
+ return changed,nil
 }
 
 // AddUsage is intentionally not exposed through HTTP. The accounting/edge
