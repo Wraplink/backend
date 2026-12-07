@@ -80,13 +80,15 @@ func (h *LoginHandler) Login(
 
 	ip := security.RemoteIP(r)
 
-	result, err := h.service.Login(
+	device:=notificationDevice(r)
+ result, err := h.service.Login(
 		r.Context(),
 		LoginRequest{
 			Email:     request.Email,
 			Password:  request.Password,
 			IPAddress: parseIP(ip),
 			UserAgent: r.UserAgent(),
+ NotificationDevice: device,
 		},
 	)
 
@@ -142,6 +144,7 @@ func (h *LoginHandler) Login(
 	*/
 	setRefreshCookieWithPersistence(w, result.RefreshToken, result.RefreshUntil, h.secureCookie, request.RememberDevice)
 	setRememberDeviceCookie(w, request.RememberDevice, result.RefreshUntil, h.secureCookie)
+ setNotificationDevice(w,device,h.secureCookie)
 
 	writeJSON(
 		w,
