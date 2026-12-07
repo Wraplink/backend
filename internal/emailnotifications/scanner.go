@@ -83,7 +83,7 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  defer ticker.Stop()
  for{
  for _,scan:=range []struct{name string;run func(context.Context)error}{
- {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},
+ {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},{"known-devices",s.CleanupKnownDevices},
  }{
  if ctx.Err()!=nil{return ctx.Err()}
  if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
@@ -138,3 +138,10 @@ func(s Store) ScanDiscounts(ctx context.Context)error{
  ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
  return err
  }
+
+func(s Store) CleanupKnownDevices(ctx context.Context)error{
+ _,err:=s.DB.Exec(ctx,`DELETE FROM email_notification_known_devices d
+ WHERE d.last_seen_at < now()-interval '365 days'
+ OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id=d.user_id AND u.account_status<>'deleted')`)
+ return err
+}
