@@ -34,7 +34,7 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  if job.Code=="SUPPORT_TICKET_CREATED"||job.Code=="SUPPORT_TICKET_REPLIED"||job.Code=="SUPPORT_TICKET_RESOLVED"||job.Code=="SUPPORT_TICKET_CLOSED"{return s.sendSupport(ctx,job)}
  if job.Code=="PAYMENT_REJECTED"||job.Code=="PAYMENT_PENDING_REVIEW"|| (job.Code=="PAYMENT_APPROVED"&&(strings.HasPrefix(jobKeyHint(job.Payload),"receipt"))){return s.sendReceipt(ctx,job)}
  switch job.Code{case "ORDER_PAID","WALLET_DEBITED","WALLET_CREDITED","PAYMENT_APPROVED":return s.sendPayment(ctx,job)}
- if job.Code=="ORDER_CREATED"||job.Code=="ORDER_CANCELLED"||job.Code=="PLAN_ACTIVATED"{return s.sendOrder(ctx,job)}
+ if job.Code=="ORDER_CREATED"||job.Code=="ORDER_CANCELLED"||job.Code=="PLAN_ACTIVATED"||job.Code=="STARTER_PLAN_ACTIVATED"||job.Code=="FREE_PLAN_ACTIVATED"{return s.sendOrder(ctx,job)}
  var payload subscriptionPayload
  if err:=json.Unmarshal(job.Payload,&payload);err!=nil||payload.SubscriptionID==uuid.Nil{return permanentFailure{errors.New("invalid subscription payload")}}
  var recipient,locale,plan,status string
@@ -50,10 +50,12 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  if err!=nil{return err}
  if !verified||!end.Equal(payload.ExpiresAt)||(status!="active"&&status!="expired"){return permanentFailure{errors.New("notification no longer applicable")}}
  now:=time.Now()
- if job.Code=="PLAN_EXPIRED" {
+ if job.Code=="PLAN_EXPIRED"||job.Code=="STARTER_PLAN_EXPIRED" {
  if end.After(now){return permanentFailure{errors.New("plan not expired")}}
  }else if !end.After(now)||status!="active"{return permanentFailure{errors.New("reminder no longer applicable")}}
- subject,body,err:=renderSubscription(job.Code,locale,plan,end,used,quota,unlimited,s.FrontendURL)
+ code:=job.Code
+ if code=="STARTER_PLAN_EXPIRED"{code="PLAN_EXPIRED"}
+ subject,body,err:=renderSubscription(code,locale,plan,end,used,quota,unlimited,s.FrontendURL)
  if err!=nil{return permanentFailure{err}}
  return s.Transport.SendNotification(ctx,recipient,subject,body)
 }
