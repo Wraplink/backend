@@ -23,3 +23,12 @@ func(s SubscriptionSender) sendDisconnect(ctx context.Context,job Job)error{
  if strings.HasPrefix(strings.ToLower(locale),"fa"){subject,body="قطع نشست ورپ‌لینک","یکی از نشست‌های شبکه شما توسط مدیر قطع شد. در صورت مجاز بودن بسته می‌توانید دوباره متصل شوید. در صورت نیاز با پشتیبانی تماس بگیرید."}
  return s.Transport.SendNotification(ctx,recipient,subject,body+"\n"+strings.TrimRight(s.FrontendURL,"/"))
 }
+
+func(s SubscriptionSender) sendIPChanged(ctx context.Context,job Job)error{
+ var recipient,locale string
+ err:=s.Store.DB.QueryRow(ctx,`SELECT email,COALESCE(to_jsonb(users)->>'locale','fa') FROM users WHERE id=$1 AND email_verified AND account_status='active'`,job.UserID).Scan(&recipient,&locale)
+ if errors.Is(err,pgx.ErrNoRows){return permanentFailure{err}};if err!=nil{return err}
+ subject,body:="WrapLink registered IP changed","Your registered connection IP address was changed. If you did not make this change, review your account and contact support."
+ if strings.HasPrefix(strings.ToLower(locale),"fa"){subject,body="تغییر نشانی IP ورپ‌لینک","نشانی IP ثبت‌شده اتصال شما تغییر کرد. اگر این تغییر توسط شما انجام نشده است، حساب خود را بررسی کنید و با پشتیبانی تماس بگیرید."}
+ return s.Transport.SendNotification(ctx,recipient,subject,body+"\n"+strings.TrimRight(s.FrontendURL,"/"))
+}
