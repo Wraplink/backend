@@ -49,3 +49,9 @@ CREATE TABLE IF NOT EXISTS email_notification_delivery_attempts (
 );
 
 CREATE TABLE IF NOT EXISTS email_notification_test_cooldown (user_id uuid PRIMARY KEY,last_requested_at timestamptz NOT NULL);
+
+CREATE TABLE IF NOT EXISTS email_notification_activation_epoch (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ starts_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO email_notification_activation_epoch(singleton) VALUES(true) ON CONFLICT DO NOTHING;
