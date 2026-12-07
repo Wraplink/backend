@@ -4,6 +4,8 @@ import (
  "context"
  "errors"
  "fmt"
+ "os"
+ "backend/internal/emailnotifications"
  "strings"
  "time"
 
@@ -72,6 +74,9 @@ func (s MarketFreeStore) Claim(ctx context.Context,userID uuid.UUID,planCode str
  WHERE id=$1 AND user_id=$3 AND state='activating' AND subscription_id IS NULL`,result.ClaimID,result.SubscriptionID,userID)
  if err!=nil{return MarketFreeResult{},err}
  if updateTag.RowsAffected()!=1{return MarketFreeResult{},ErrFreePlanClaimed}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"FREE_PLAN_ACTIVATED",result.SubscriptionID.String(),map[string]any{"subscriptionId":result.SubscriptionID});err!=nil{return MarketFreeResult{},err}
+ }
  if err=tx.Commit(ctx);err!=nil{return MarketFreeResult{},err}
  return result,nil
 }
