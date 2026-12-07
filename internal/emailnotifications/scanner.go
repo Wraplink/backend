@@ -83,7 +83,7 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  defer ticker.Stop()
  for{
  for _,scan:=range []struct{name string;run func(context.Context)error}{
- {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},
+ {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},
  }{
  if ctx.Err()!=nil{return ctx.Err()}
  if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
@@ -111,6 +111,19 @@ func(s Store) ScanDiscounts(ctx context.Context)error{
  WHERE c.state='succeeded' AND ns.user_id IS NOT NULL AND c.actor_user_id<>ns.user_id
  AND c.acknowledged_at>=now()-interval '24 hours'
  AND c.acknowledged_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton)
+ ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
+ return err
+ }
+
+ // ScanWalletBalance detects zero-balance transitions from durable debit records.
+ func(s Store) ScanWalletBalance(ctx context.Context)error{
+ _,err:=s.DB.Exec(ctx,`INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
+ SELECT t.user_id,'WALLET_LOW_BALANCE',t.id::text,jsonb_build_object('transactionId',t.id)
+ FROM wallet_transactions t JOIN wallet_accounts w ON w.user_id=t.user_id AND w.currency=t.currency
+ WHERE t.direction='debit' AND t.balance_after_minor=0 AND w.balance_minor=0
+ AND t.created_at>=now()-interval '24 hours'
+ AND t.created_at >= (SELECT starts_at FROM email_notification_activation_epoch WHERE singleton)
+ AND NOT EXISTS (SELECT 1 FROM wallet_transactions newer WHERE newer.user_id=t.user_id AND newer.currency=t.currency AND newer.created_at>t.created_at)
  ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
  return err
  }
