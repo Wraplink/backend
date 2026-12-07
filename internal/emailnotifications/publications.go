@@ -5,6 +5,7 @@ import (
  "errors"
  "io"
  "net/http"
+ "time"
 
  "backend/internal/requestcontext"
  "github.com/go-chi/chi/v5"
@@ -93,4 +94,39 @@ func(h AdminHandler) ConfirmPublication(w http.ResponseWriter,r *http.Request){
  if err==nil{err=tx.Commit(ctx)}
  if err!=nil{fail(w,500,"could not queue publication");return}
  respond(w,202,map[string]any{"id":id,"status":"queued","recipientCount":count})
+}
+
+func(h AdminHandler) ListPublications(w http.ResponseWriter,r *http.Request){
+ rows,err:=h.Store.DB.Query(r.Context(),`SELECT p.id,p.actor_id,p.event_code,p.audience,p.status,p.created_at,p.published_at,
+ (SELECT count(*) FROM email_notification_publication_recipients r WHERE r.publication_id=p.id),
+ d.pending,d.processing,d.sent,d.failed,d.suppressed
+ FROM (SELECT * FROM email_notification_publications ORDER BY created_at DESC,id DESC LIMIT 100) p
+ CROSS JOIN LATERAL (SELECT count(*) FILTER(WHERE o.status='pending') pending,
+ count(*) FILTER(WHERE o.status='processing') processing,count(*) FILTER(WHERE o.status='sent') sent,
+ count(*) FILTER(WHERE o.status='failed') failed,count(*) FILTER(WHERE o.status='suppressed') suppressed
+ FROM email_notification_outbox o WHERE o.event_code=p.event_code AND o.dedupe_key=p.id::text) d
+ ORDER BY p.created_at DESC,p.id DESC`)
+ if err!=nil{fail(w,500,"could not load publications");return};defer rows.Close()
+ items:=make([]map[string]any,0)
+ for rows.Next(){
+ var id,actor uuid.UUID
+ var code,audience,status string
+ var created time.Time
+ var published *time.Time
+ var count,pending,processing,sent,failed,suppressed int64
+ if rows.Scan(&id,&actor,&code,&audience,&status,&created,&published,&count,&pending,&processing,&sent,&failed,&suppressed)!=nil{fail(w,500,"could not read publications");return}
+ if status=="queued"&&count>0&&sent+failed+suppressed==count{status="completed"}
+ items=append(items,map[string]any{"id":id,"actorId":actor,"code":code,"audience":audience,"status":status,"createdAt":created,"publishedAt":published,"recipientCount":count,"pending":pending,"processing":processing,"sent":sent,"failed":failed,"suppressed":suppressed})
+ }
+ if rows.Err()!=nil{fail(w,500,"could not read publications");return}
+ respond(w,200,map[string]any{"publications":items})
+}
+
+func(h AdminHandler) CancelPublication(w http.ResponseWriter,r *http.Request){
+ actor,ok:=requestcontext.UserID(r.Context());if !ok{fail(w,401,"authentication required");return}
+ id,err:=uuid.Parse(chi.URLParam(r,"id"));if err!=nil{fail(w,400,"invalid publication ID");return}
+ tag,err:=h.Store.DB.Exec(r.Context(),"UPDATE email_notification_publications SET status='cancelled' WHERE id=$1 AND actor_id=$2 AND status IN ('draft','cancelled')",id,actor)
+ if err!=nil{fail(w,500,"could not cancel publication");return}
+ if tag.RowsAffected()!=1{fail(w,409,"only your unpublished drafts can be cancelled");return}
+ respond(w,200,map[string]any{"id":id,"status":"cancelled"})
 }
