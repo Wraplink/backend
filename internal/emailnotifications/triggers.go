@@ -64,3 +64,13 @@ func ExpirationTriggers(subscriptionID string, start,end,now time.Time) []Trigge
  }
  return result
 }
+
+ // LowRemainingTrigger is a separate opt-in absolute-quota warning.
+ const lowRemainingBytes int64 = 1_000_000_000
+ func lowRemainingEligible(used,quota int64,unlimited bool)bool{
+ return !unlimited && quota>lowRemainingBytes && used>0 && used<quota && quota-used<=lowRemainingBytes
+ }
+ func LowRemainingTrigger(period string,used,quota int64,unlimited bool)[]Trigger{
+ if period==""||!lowRemainingEligible(used,quota,unlimited){return nil}
+ return []Trigger{{Code:"BANDWIDTH_LOW_REMAINING",Key:period}}
+ }
