@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+ "os"
+ "log/slog"
+ "backend/internal/emailnotifications"
 	"sort"
 	"time"
 
@@ -247,7 +250,14 @@ func (r *Repository) activateOnce(
 		return nil, fmt.Errorf("commit network entitlement: %w", err)
 	}
 
-	return &result, nil
+ if existing!=nil && existing.ClientIP!=clientIPText && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
+  if err:=func()error{
+   nt,err:=r.db.Begin(ctx);if err!=nil{return err};defer nt.Rollback(ctx)
+   if _,err=emailnotifications.EnqueueTx(ctx,nt,userID,"NETWORK_IP_CHANGED",result.ID.String(),map[string]any{});err!=nil{return err}
+   return nt.Commit(ctx)
+  }();err!=nil{slog.Warn("could not queue network IP change notification","error",err)}
+ }
+ return &result, nil
 }
 
 func (r *Repository) Current(
