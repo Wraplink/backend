@@ -163,7 +163,11 @@ func (r *LoginRepository) RecordSuccessfulLogin(
 	userID uuid.UUID,
 	ip net.IP,
 ) error {
-	const query = `
+	tx,err:=r.db.Begin(ctx)
+ if err!=nil{return err};defer tx.Rollback(ctx)
+ var previousLock *time.Time
+ if err=tx.QueryRow(ctx,`SELECT locked_until FROM users WHERE id=$1 FOR UPDATE`,userID).Scan(&previousLock);err!=nil{return err}
+ const query = `
 		UPDATE users
 		SET
 			failed_login_attempts = 0,
@@ -174,7 +178,7 @@ func (r *LoginRepository) RecordSuccessfulLogin(
 		WHERE id = $1
 	`
 
-	if _, err := r.db.Exec(
+	if _, err := tx.Exec(
 		ctx,
 		query,
 		userID,
@@ -199,7 +203,7 @@ func (r *LoginRepository) RecordSuccessfulLogin(
 		)
 	`
 
-	if _, err := r.db.Exec(
+	if _, err := tx.Exec(
 		ctx,
 		eventQuery,
 		userID,
@@ -211,7 +215,10 @@ func (r *LoginRepository) RecordSuccessfulLogin(
 		)
 	}
 
-	return nil
+	if previousLock!=nil && !previousLock.After(time.Now()) && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"ACCOUNT_UNLOCKED",previousLock.UTC().Format(time.RFC3339Nano),map[string]any{});err!=nil{return err}
+ }
+ return tx.Commit(ctx)
 }
 
 func isLocked(user *LoginUser) bool {
