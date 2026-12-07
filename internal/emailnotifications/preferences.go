@@ -23,7 +23,7 @@ func(h AdminHandler) Preferences(w http.ResponseWriter,r *http.Request){
  items:=make([]map[string]any,0)
  for rows.Next(){var code,category string;var required,enabled,allowed bool
  if rows.Scan(&code,&category,&required,&enabled,&allowed)!=nil{fail(w,500,"could not read preferences");return}
- items=append(items,map[string]any{"code":code,"category":category,"enabled":enabled,"effectiveEnabled":allowed,"required":required,"supported":Supported(code)})
+ items=append(items,map[string]any{"code":code,"category":category,"enabled":enabled,"effectiveEnabled":allowed&&Supported(code),"required":required,"supported":Supported(code)})
  }
  if rows.Err()!=nil{fail(w,500,"could not read preferences");return}
  respond(w,200,map[string]any{"events":items})
@@ -35,6 +35,7 @@ func(h AdminHandler) SetPreference(w http.ResponseWriter,r *http.Request){
  event,ok:=Lookup(code);if !ok{fail(w,404,"unknown event");return}
  enabled,ok:=decodeEnabled(w,r);if !ok{return}
  if event.Required{fail(w,409,"required email preference cannot be changed");return}
+ if !Supported(code){fail(w,409,"notification event is not implemented");return}
  _,err:=h.Store.DB.Exec(r.Context(),`INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,$2,$3)
  ON CONFLICT(user_id,event_code) DO UPDATE SET enabled=excluded.enabled`,user,code,enabled)
  if err!=nil{fail(w,500,"could not save preference");return}
