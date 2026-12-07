@@ -235,6 +235,7 @@ func main() {
  supportHandler := support.NewHandler(db)
  notificationsHandler := notifications.NewHandler(db)
 	paymentsHandler := payments.NewHandler(paymentsService)
+ if mailer,ok:=emailSender.(interface { SendDiscountEmail(context.Context,string,string,string) error });ok { paymentsHandler.SetDiscountMailer(mailer) }
 	depositHandler := payments.NewDepositHandler(
 		paymentsService,
 		cfg.Payments.DevSettlementKey,

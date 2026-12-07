@@ -16,6 +16,8 @@ func (h *Handler) SubmitGroupedCardReceipt(w http.ResponseWriter,r *http.Request
  userID,ok:=requestcontext.UserID(r.Context());if !ok{writeJSONError(w,401,"authentication required");return}
  r.Body=http.MaxBytesReader(w,r.Body,6<<20)
  if r.ParseMultipartForm(6<<20)!=nil{writeJSONError(w,400,"invalid upload");return}
+ // Grouped checkout does not support discount redemption; never silently ignore a submitted code.
+ if strings.TrimSpace(r.FormValue("discountCode"))!="" {writeJSONError(w,400,"discount codes require individual checkout");return}
  file,header,err:=r.FormFile("receipt");if err!=nil{writeJSONError(w,400,"receipt required");return};defer file.Close()
  b,err:=io.ReadAll(io.LimitReader(file,(5<<20)+1));if err!=nil||len(b)==0||len(b)>5<<20{writeJSONError(w,400,"invalid receipt size");return}
  typ:=http.DetectContentType(b)

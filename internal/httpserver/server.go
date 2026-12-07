@@ -197,8 +197,10 @@ func NewRouter(
 	r.Route("/api/v1/admin/payment-reviews", func(r chi.Router) {
         r.Use(requireAuthMiddleware)
         r.Get("/discounts", paymentsHandler.AdminListDiscounts)
+        r.Get("/discounts/customers", paymentsHandler.AdminDiscountCustomers)
         r.Post("/discounts", paymentsHandler.AdminCreateDiscount)
         r.Post("/discounts/{discountID}/disable", paymentsHandler.AdminDisableDiscount)
+        r.Post("/discounts/{discountID}/send-email", paymentsHandler.AdminSendDiscountEmail)
         r.Get("/cards", paymentsHandler.AdminListPaymentCards)
         r.Put("/methods/{method}", paymentsHandler.AdminSetPaymentMethod)
         r.Post("/cards", paymentsHandler.AdminCreatePaymentCard)
@@ -277,6 +279,7 @@ func NewRouter(
 		r.Get("/subscriptions/current", subscriptionsHandler.Current)
 		r.Delete("/subscriptions/{subscriptionID}", subscriptionsHandler.CancelPending)
 		r.Post("/subscriptions/{subscriptionID}/pay-with-wallet", paymentsHandler.PaySubscriptionWithWallet)
+		r.Post("/checkout/discount-quote", paymentsHandler.BasketDiscountQuote)
 		r.Post("/subscriptions/{subscriptionID}/discount-quote", paymentsHandler.DiscountQuote)
 		r.Post("/checkout/card-receipt", paymentsHandler.SubmitGroupedCardReceipt)
 		r.Post("/subscriptions/{subscriptionID}/card-receipt", paymentsHandler.SubmitCardReceipt)

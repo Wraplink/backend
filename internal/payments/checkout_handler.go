@@ -31,6 +31,10 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
   "SELECT price_minor, currency FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND status='pending_payment'",
   subscriptionID,userID).Scan(&amount,&currency)
  if err != nil { return discountQuote{},err }
+ return h.quoteDiscountAmount(r,userID,amount,currency,code)
+}
+
+func (h *Handler) quoteDiscountAmount(r *http.Request,userID uuid.UUID,amount int64,currency,code string)(discountQuote,error){
  q := discountQuote{PayableMinor:amount,Currency:currency}
  code = strings.ToUpper(strings.TrimSpace(code))
  if code == "" {return q,nil}
@@ -39,10 +43,12 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
  var starts, expires *time.Time
  var maxUses *int
  var uses int
- err = h.service.repository.db.QueryRow(r.Context(),
-  "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions FROM discount_codes WHERE code=$1 AND active=true",
-  code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses)
+ var assigned *uuid.UUID
+ err := h.service.repository.db.QueryRow(r.Context(),
+  "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions, assigned_user_id FROM discount_codes WHERE code=$1 AND active=true",
+  code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses,&assigned)
  if err != nil {return discountQuote{},err}
+ if !discountAvailableToUser(assigned,userID) {return discountQuote{},errors.New("discount unavailable")}
  now:=time.Now()
  if starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {return discountQuote{},errors.New("discount unavailable")}
  if typ=="percent" {q.DiscountMinor=percentageDiscount(amount,value)} else if discountCurrency==currency {q.DiscountMinor=value} else {return discountQuote{},errors.New("discount currency mismatch")}
@@ -85,10 +91,10 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
  code:=strings.ToUpper(strings.TrimSpace(r.FormValue("discountCode")))
  var discountID *uuid.UUID;var reduction int64
  if code!="" {
-  var did uuid.UUID;var typ,dc string;var value int64;var starts,expires *time.Time;var maxUses *int;var uses int
-  err=tx.QueryRow(r.Context(),"SELECT id,discount_type,discount_value,COALESCE(currency,''),starts_at,expires_at,max_redemptions,redemptions FROM discount_codes WHERE code=$1 AND active=true FOR UPDATE",code).Scan(&did,&typ,&value,&dc,&starts,&expires,&maxUses,&uses)
+  var did uuid.UUID;var typ,dc string;var value int64;var starts,expires *time.Time;var maxUses *int;var uses int;var assigned *uuid.UUID
+  err=tx.QueryRow(r.Context(),"SELECT id,discount_type,discount_value,COALESCE(currency,''),starts_at,expires_at,max_redemptions,redemptions,assigned_user_id FROM discount_codes WHERE code=$1 AND active=true FOR UPDATE",code).Scan(&did,&typ,&value,&dc,&starts,&expires,&maxUses,&uses,&assigned)
   now:=time.Now()
-  if err!=nil || starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {writeJSONError(w,400,"discount unavailable");return}
+  if err!=nil || !discountAvailableToUser(assigned,userID) || starts!=nil && now.Before(*starts) || expires!=nil && !now.Before(*expires) || maxUses!=nil && uses>=*maxUses {writeJSONError(w,400,"discount unavailable");return}
   if typ=="percent" {reduction=percentageDiscount(price,value)} else if dc==currency {reduction=value} else {writeJSONError(w,400,"discount currency mismatch");return}
   if reduction>price {reduction=price};discountID=&did
  }
@@ -127,4 +133,20 @@ func percentageDiscount(amount, basisPoints int64) int64 {
  n.Div(n, big.NewInt(10000))
  if !n.IsInt64() || n.Int64() > amount { return amount }
  return n.Int64()
+}
+
+// Public discounts have no assigned user; private discounts require an exact match.
+func discountAvailableToUser(assigned *uuid.UUID,userID uuid.UUID) bool {
+ return assigned==nil || *assigned==userID
+}
+
+// BasketDiscountQuote validates a single catalog plan without creating an order.
+func (h *Handler) BasketDiscountQuote(w http.ResponseWriter,r *http.Request){
+ userID,ok:=requestcontext.UserID(r.Context());if !ok {writeJSONError(w,401,"authentication required");return}
+ var body struct{PlanCode string `json:"planCode"`;Code string `json:"code"`}
+ if json.NewDecoder(http.MaxBytesReader(w,r.Body,4096)).Decode(&body)!=nil || strings.TrimSpace(body.Code)=="" {writeJSONError(w,400,"invalid request");return}
+ var amount int64;var currency string
+ if err:=h.service.repository.db.QueryRow(r.Context(),"SELECT price_minor,currency FROM plans WHERE code=$1 AND active AND archived_at IS NULL AND (publish_at IS NULL OR publish_at<=now())",body.PlanCode).Scan(&amount,&currency);err!=nil {writeJSONError(w,400,"plan unavailable");return}
+ q,err:=h.quoteDiscountAmount(r,userID,amount,currency,body.Code);if err!=nil {writeJSONError(w,400,"invalid or unavailable discount");return}
+ writeJSON(w,200,q)
 }

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'internal/bootstrap/**'
+      - 'internal/payments/**'
       - 'internal/config/**'
       - 'migrations/**'
       - '.github/workflows/bootstrap-integration.yml'
@@ -47,3 +48,6 @@ jobs:
         run: migrate -path migrations -database "$WRAPLINK_TEST_DATABASE_URL" up
       - name: Run administrator bootstrap integration test
         run: go test ./internal/bootstrap -run '^TestBootstrapAdminPostgresIntegration$' -count=1 -v
+
+      - name: Run discount PostgreSQL integration test
+        run: go test ./internal/payments -run '^TestDiscountPostgresIntegration$' -count=1 -v
