@@ -46,12 +46,14 @@ func (h Handler) ReportGamingHealth(w http.ResponseWriter, r *http.Request) {
 	req.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(req.Domain), "."))
 	req.AgentID = strings.TrimSpace(req.AgentID)
 	ip := net.ParseIP(req.TargetIP)
+	controllerProbe := req.Kind == "gaming_dns" || req.Kind == "developer_dns"
+	edgeProbe := req.Kind == "sni" || req.Kind == "origin_dns"
 	now := time.Now().UTC()
 	req.CheckedAt = req.CheckedAt.UTC().Truncate(time.Microsecond)
 	if ip == nil || req.Success == nil || len(req.Domain) == 0 || len(req.Domain) > 253 ||
 		len(req.AgentID) > 128 || len(req.FailureReason) > 512 ||
-		(req.Kind != "dns" && req.Kind != "sni") ||
-		(req.Kind == "dns" && req.AgentID != "") || (req.Kind == "sni" && req.AgentID == "") ||
+		(!controllerProbe && !edgeProbe) ||
+		(controllerProbe && req.AgentID != "") || (edgeProbe && req.AgentID == "") ||
 		req.CheckedAt.Before(now.Add(-2*time.Minute)) || req.CheckedAt.After(now.Add(30*time.Second)) {
 		http.Error(w, "invalid measurement", 400)
 		return
@@ -84,7 +86,7 @@ func (h Handler) ReportGamingHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	if req.Kind == "sni" {
+	if edgeProbe {
 		var exists bool
 		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM network_agent_health WHERE id=$1)", req.AgentID).Scan(&exists)
 		if err != nil {
@@ -97,7 +99,7 @@ func (h Handler) ReportGamingHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Serialize observations even before the first row exists.
-	lockKey := "gaming-health:"+req.Kind+"|"+ip.String()+"|"+req.Domain+"|"+req.AgentID
+	lockKey := "gaming-health:" + req.Kind + "|" + ip.String() + "|" + req.Domain + "|" + req.AgentID
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lockKey); err != nil {
 		http.Error(w, "health lock failed", 500)
 		return
