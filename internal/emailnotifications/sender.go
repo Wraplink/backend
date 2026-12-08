@@ -80,6 +80,19 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  if superseded{return SuppressedError{errors.New("higher bandwidth notification already queued")}}
  }
  }
+ // Expiration reminders use the same period key as bandwidth warnings.
+ if strings.HasPrefix(job.Code,"PLAN_EXPIRES_"){
+ higher:=[]string{"PLAN_EXPIRED","STARTER_PLAN_EXPIRED"}
+ for _,threshold:=range expirationThresholds{
+ if threshold.code==job.Code{break}
+ higher=append(higher,threshold.code)
+ }
+ var superseded bool
+ key:=payload.SubscriptionID.String()+":"+end.UTC().Format(time.RFC3339Nano)
+ err:=s.Store.DB.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM email_notification_outbox WHERE user_id=$1 AND dedupe_key=$2 AND event_code=ANY($3::text[]) AND status IN ('pending','processing','sent'))`,job.UserID,key,higher).Scan(&superseded)
+ if err!=nil{return err}
+ if superseded{return SuppressedError{errors.New("more urgent expiration notification already queued")}}
+ }
  code:=job.Code
  if code=="STARTER_PLAN_EXPIRED"{code="PLAN_EXPIRED"}
  subject,body,err:=renderSubscription(code,locale,plan,end,used,quota,unlimited,s.FrontendURL)
