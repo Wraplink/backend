@@ -209,7 +209,8 @@ func (h *GoogleAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, flow, googleFailed)
 		return
 	}
-	req := LoginRequest{IPAddress: parseIP(security.RemoteIP(r)), UserAgent: r.UserAgent()}
+	device:=notificationDevice(r)
+ req := LoginRequest{IPAddress: parseIP(security.RemoteIP(r)), UserAgent: r.UserAgent(),NotificationDevice:device}
 	account, err := h.account(r.Context(), profile, flow, req)
 	if errors.Is(err, errGoogleRegistrationRequired) {
 		h.redirect(w, r, flow, googleNeedsRegistration)
@@ -230,6 +231,7 @@ func (h *GoogleAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	setRefreshCookieWithPersistence(w, result.RefreshToken, result.RefreshUntil, h.secure, flow.RememberDevice)
 	setRememberDeviceCookie(w, flow.RememberDevice, result.RefreshUntil, h.secure)
+ setNotificationDevice(w,device,h.secure)
 	h.redirect(w, r, flow, googleSignedIn)
 }
 

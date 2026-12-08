@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+ "os"
+ "backend/internal/emailnotifications"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -426,7 +428,12 @@ func (r *Repository) PaySubscriptionWithWallet(
 	if err := tx.QueryRow(ctx, "SELECT status, starts_at, expires_at FROM user_subscriptions WHERE id=$1", subscriptionID).Scan(&result.SubscriptionStatus, &result.StartsAt, &result.ExpiresAt); err != nil {
 		return nil, fmt.Errorf("load confirmed subscription: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
+ payload:=map[string]any{"paymentId":payment.ID}
+ if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"ORDER_PAID",payment.ID.String(),payload);err!=nil{return nil,err}
+ if amountMinor>0{if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"WALLET_DEBITED",payment.ID.String(),payload);err!=nil{return nil,err}}
+ }
+ if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit wallet payment: %w", err)
 	}
 

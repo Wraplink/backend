@@ -2,6 +2,8 @@ package payments
 
 import (
  "context"
+ "os"
+ "backend/internal/emailnotifications"
  "encoding/json"
  "crypto/rand"
  "encoding/hex"
@@ -83,9 +85,15 @@ func (h *Handler) AdminCreateDiscount(w http.ResponseWriter,r *http.Request){
   if req.MaxRedemptions==nil {one:=1;req.MaxRedemptions=&one}
  }
  var id uuid.UUID
- err:=h.service.repository.db.QueryRow(r.Context(),`INSERT INTO discount_codes(code,discount_type,discount_value,currency,active,starts_at,expires_at,max_redemptions,assigned_user_id)
+ tx,err:=h.service.repository.db.Begin(r.Context())
+ if err!=nil{writeJSONError(w,500,"database error");return};defer tx.Rollback(r.Context())
+ err=tx.QueryRow(r.Context(),`INSERT INTO discount_codes(code,discount_type,discount_value,currency,active,starts_at,expires_at,max_redemptions,assigned_user_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,req.Code,req.DiscountType,req.DiscountValue,req.Currency,req.Active,req.StartsAt,req.ExpiresAt,req.MaxRedemptions,req.AssignedUserID).Scan(&id)
  if err!=nil {writeJSONError(w,409,"discount code already exists or could not be created");return}
+ if req.AssignedUserID!=nil && req.Active && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(r.Context(),tx,*req.AssignedUserID,"DISCOUNT_ASSIGNED",id.String(),map[string]any{"discountId":id});err!=nil{writeJSONError(w,500,"could not queue discount email");return}
+ }
+ if err=tx.Commit(r.Context());err!=nil{writeJSONError(w,500,"database error");return}
  writeJSON(w,201,map[string]any{"id":id,"code":req.Code})
 }
 
@@ -103,14 +111,24 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  id,err:=uuid.Parse(chi.URLParam(r,"discountID"));if err!=nil {writeJSONError(w,400,"invalid discount ID");return}
  if h.discountMailer==nil {writeJSONError(w,503,"discount email delivery unavailable");return}
  var recipient,code,typ,currency string
+ var recipientID uuid.UUID
  var value int64
  var expires *time.Time
- err=h.service.repository.db.QueryRow(r.Context(),`SELECT u.email,d.code,d.discount_type,d.discount_value,COALESCE(d.currency,''),d.expires_at
+ err=h.service.repository.db.QueryRow(r.Context(),`SELECT u.id,u.email,d.code,d.discount_type,d.discount_value,COALESCE(d.currency,''),d.expires_at
  FROM discount_codes d JOIN users u ON u.id=d.assigned_user_id
- WHERE d.id=$1 AND d.active AND u.email_verified AND u.account_status <> 'deleted'
- AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipient,&code,&typ,&value,&currency,&expires)
+ WHERE d.id=$1 AND d.active AND u.email_verified AND u.account_status = 'active'
+ AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipientID,&recipient,&code,&typ,&value,&currency,&expires)
  if errors.Is(err,pgx.ErrNoRows){writeJSONError(w,409,"private discount or verified recipient unavailable");return}
  if err!=nil {writeJSONError(w,500,"database error");return}
+ // Manual sends must respect consent even when the optional worker is disabled.
+ var consent bool
+ if err=discountMarketingConsent(r.Context(),h.service.repository.db,recipientID,&consent);err!=nil{writeJSONError(w,500,"could not verify marketing consent");return}
+ if !consent{writeJSONError(w,409,"recipient has not granted marketing consent");return}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ allowed,err:=(emailnotifications.Store{DB:h.service.repository.db}).Allowed(r.Context(),recipientID,"DISCOUNT_ASSIGNED")
+ if err!=nil{writeJSONError(w,500,"could not verify notification preferences");return}
+ if !allowed{writeJSONError(w,409,"discount email notifications are disabled");return}
+ }
  description:=fmt.Sprintf("مبلغ تخفیف / Discount: %d minor units (%s)",value,currency)
  if typ=="percent" {description=fmt.Sprintf("درصد تخفیف / Discount: %d.%02d%%",value/100,value%100)}
  if expires!=nil {description+="\nتاریخ انقضا / Expires: "+expires.UTC().Format(time.RFC3339)}
@@ -149,4 +167,9 @@ func (h *Handler) AdminDiscountCustomers(w http.ResponseWriter,r *http.Request){
  items=append(items,map[string]any{"id":id,"email":email,"name":name,"emailVerified":verified})}
  if rows.Err()!=nil {writeJSONError(w,500,"database error");return}
  writeJSON(w,200,map[string]any{"users":items})
+}
+
+// Shared with integration tests to verify the production consent query.
+func discountMarketingConsent(ctx context.Context,db interface{QueryRow(context.Context,string,...any) pgx.Row},userID uuid.UUID,consent *bool)error{
+ return db.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND NOT marketing_consent)`,userID).Scan(consent)
 }

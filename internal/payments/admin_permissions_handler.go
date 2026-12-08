@@ -41,12 +41,13 @@ const (
 	PermissionNetworkManage   = "network_manage"
 	PermissionDomainPolicies  = "domain_policies"
 	PermissionAuthentication  = "authentication"
+ PermissionEmailNotifications = "email_notifications"
 )
 
 var sectionPermissions = []string{
 	PermissionUsers, PermissionOrders, PermissionPaymentMethods, PermissionPlans,
 	PermissionStarterPlans, PermissionSupport, PermissionContactMessages,
-	PermissionNetworkMonitor, PermissionNetworkManage, PermissionDomainPolicies, PermissionAuthentication,
+	PermissionNetworkMonitor, PermissionNetworkManage, PermissionDomainPolicies, PermissionAuthentication, PermissionEmailNotifications,
 }
 
 // AdminCapabilities reports only the authenticated caller's effective permissions.

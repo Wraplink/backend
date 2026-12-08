@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+ "os"
+ "backend/internal/emailnotifications"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -391,7 +393,12 @@ func (r *Repository) SettleDevelopmentDeposit(
         if e!=nil{return nil,fmt.Errorf("approve receipt: %w",e)}
         if tag.RowsAffected()!=1{return nil,ErrDepositNotPending}
     }
-	if err := tx.Commit(ctx); err != nil {
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
+ payload:=map[string]any{"paymentId":payment.ID}
+ if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"WALLET_CREDITED",payment.ID.String(),payload);err!=nil{return nil,err}
+ if deposit.Provider=="card_transfer"{if _,err:=emailnotifications.EnqueueTx(ctx,tx,userID,"PAYMENT_APPROVED",payment.ID.String(),payload);err!=nil{return nil,err}}
+ }
+ if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit deposit settlement: %w", err)
 	}
 

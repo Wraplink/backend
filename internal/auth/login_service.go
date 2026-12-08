@@ -19,6 +19,7 @@ type LoginRequest struct {
 	Password  string
 	IPAddress net.IP
 	UserAgent string
+ NotificationDevice string
 }
 
 type LoginResult struct {
@@ -148,7 +149,8 @@ func (s *LoginService) createLoginSession(ctx context.Context, account *LoginUse
 		return nil, fmt.Errorf("create access token: %w", err)
 	}
 
-	return &LoginResult{
+	s.sessions.recognizeNotificationDevice(ctx,account.ID,req.NotificationDevice)
+ return &LoginResult{
 		UserID:       account.ID,
 		Email:        account.Email,
 		FullName:     account.FullName,

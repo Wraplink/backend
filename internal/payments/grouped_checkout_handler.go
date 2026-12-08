@@ -2,6 +2,8 @@ package payments
 
 import (
  "encoding/json"
+ "os"
+ "backend/internal/emailnotifications"
  "io"
  "net/http"
  "strings"
@@ -51,6 +53,9 @@ func (h *Handler) SubmitGroupedCardReceipt(w http.ResponseWriter,r *http.Request
   _,err=tx.Exec(r.Context(),`INSERT INTO card_transfer_receipts(user_id,subscription_id,filename,content_type,receipt_bytes,payable_minor,payment_card_id,payment_group_id)
   VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,userID,id,header.Filename,typ,b,amount,cardID,groupID)
   if err!=nil{writeJSONError(w,409,"could not save grouped receipt");return}
+ }
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(r.Context(),tx,userID,"PAYMENT_PENDING_REVIEW","group:"+groupID.String(),map[string]any{"groupId":groupID});err!=nil{writeJSONError(w,500,"could not queue receipt email");return}
  }
  if tx.Commit(r.Context())!=nil{writeJSONError(w,500,"database error");return}
  writeJSON(w,201,map[string]any{"id":groupID,"status":"pending_review","orderCount":len(ids),"payableMinor":total,"currency":currency})

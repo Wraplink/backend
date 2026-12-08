@@ -2,6 +2,8 @@ package payments
 
 import (
  "encoding/json"
+ "os"
+ "backend/internal/emailnotifications"
  "net/http"
  "log/slog"
 
@@ -102,6 +104,9 @@ func (h *Handler) AdminUpdateUserStatus(w http.ResponseWriter,r *http.Request) {
  if _,err=tx.Exec(r.Context(),"UPDATE users SET account_status=$2,updated_at=now() WHERE id=$1",target,status);err!=nil{slog.Error("admin user status database failure","error",err,"target_user_id",target,"action",body.Action);writeJSONError(w,500,"database error");return}
  if _,err=tx.Exec(r.Context(),"UPDATE user_sessions SET revoked_at=COALESCE(revoked_at,now()),revoked_reason='admin_account_action' WHERE user_id=$1 AND revoked_at IS NULL",target);err!=nil{slog.Error("admin user status database failure","error",err,"target_user_id",target,"action",body.Action);writeJSONError(w,500,"database error");return}
  if _,err=tx.Exec(r.Context(),"INSERT INTO security_events(user_id,event_type,metadata) VALUES($1,$2,jsonb_build_object('actorId',$3::text,'previousStatus',$4::text))",target,event,actor.String(),previous);err!=nil{slog.Error("admin user status audit failure","error",err,"target_user_id",target,"action",body.Action);writeJSONError(w,500,"audit write failed");return}
+ if body.Action=="suspend" && previous!=status && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(r.Context(),tx,target,"ACCOUNT_DISABLED",uuid.NewString(),map[string]any{});err!=nil{writeJSONError(w,500,"could not queue account notification");return}
+ }
  if err=tx.Commit(r.Context());err!=nil{slog.Error("admin user status database failure","error",err,"target_user_id",target,"action",body.Action);writeJSONError(w,500,"database error");return}
  writeJSON(w,200,map[string]any{"userId":target,"status":status})
 }

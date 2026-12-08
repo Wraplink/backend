@@ -4,6 +4,8 @@ import (
  "context"
  "errors"
  "fmt"
+ "os"
+ "backend/internal/emailnotifications"
  "time"
 
  "github.com/google/uuid"
@@ -105,6 +107,9 @@ func (s ActivationStore) Activate(ctx context.Context, userID, claimID uuid.UUID
  AND reservation_expires_at > $3`,claimID,userID,window.StartsAt,result.SubscriptionID)
  if err!=nil{return ActivatedTrial{},err}
  if tag.RowsAffected()!=1{return ActivatedTrial{},ErrAlreadyActivated}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"STARTER_PLAN_ACTIVATED",result.SubscriptionID.String(),map[string]any{"subscriptionId":result.SubscriptionID});err!=nil{return ActivatedTrial{},err}
+ }
  if err=tx.Commit(ctx);err!=nil{return ActivatedTrial{},err}
  return result,nil
 }

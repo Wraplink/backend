@@ -9,6 +9,7 @@ import (
 	"backend/internal/dnsregistry"
  "backend/internal/dnsdomains"
 	"backend/internal/email"
+ "backend/internal/emailnotifications"
 	"backend/internal/httpserver"
 	"backend/internal/networkaccess"
  "backend/internal/networksessions"
@@ -145,6 +146,29 @@ func main() {
   os.Exit(1)
  } else {
   emailSender=email.NewLogSender(logger,cfg.App.FrontendURL)
+ }
+
+ // Optional user notification delivery is separate from authentication mail.
+ var emailAdmin *emailnotifications.AdminHandler
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
+  transport,ok:=emailSender.(emailnotifications.Transport)
+  if !ok {logger.Error("email notifications require SMTP transport");os.Exit(1)}
+  interval:=time.Minute
+  if raw:=os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_SCAN_INTERVAL");raw!="" {
+   parsed,parseErr:=time.ParseDuration(raw)
+   if parseErr!=nil||parsed<10*time.Second {logger.Error("invalid email notification scan interval");os.Exit(1)}
+   interval=parsed
+  }
+  store:=emailnotifications.Store{DB:db}
+  migrationCtx,cancelMigration:=context.WithTimeout(ctx,30*time.Second)
+  migrationErr:=store.Migrate(migrationCtx)
+  cancelMigration()
+  if migrationErr!=nil {logger.Error("email notification migration failed","error",migrationErr);os.Exit(1)}
+  emailAdmin=&emailnotifications.AdminHandler{Store:store,Transport:transport}
+  notificationCtx,cancelNotifications:=context.WithCancel(ctx)
+  waitNotifications:=emailnotifications.Start(notificationCtx,store,emailnotifications.SubscriptionSender{Store:store,Transport:transport,FrontendURL:cfg.App.FrontendURL},interval,logger)
+  defer func(){cancelNotifications();waitNotifications()}()
+  logger.Info("email notification services started","scan_interval",interval)
  }
 
 	// Repositories.
@@ -322,6 +346,7 @@ func main() {
 		passwordResetRateLimitMiddleware,
 		cors,
 		logger,
+        emailAdmin,
         onlineHandler,
         &networksessions.AgentHandler{Repository:onlineRepository},
 	)

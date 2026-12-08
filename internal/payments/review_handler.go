@@ -2,6 +2,8 @@ package payments
 
 import (
  "encoding/json"
+ "os"
+ "backend/internal/emailnotifications"
  "errors"
  "time"
  "net/http"
@@ -134,6 +136,10 @@ func (h *Handler) ReviewReceipt(w http.ResponseWriter,r *http.Request){
   if body.Decision=="approved" {
    if _,e=tx.Exec(r.Context(),"SELECT promote_user_subscription($1)",user);e!=nil{writeJSONError(w,500,"could not activate queue");return}
   }
+  if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ code:="PAYMENT_REJECTED";if body.Decision=="approved"{code="PAYMENT_APPROVED"}
+ if _,e=emailnotifications.EnqueueTx(r.Context(),tx,user,code,"group:"+groupID.String(),map[string]any{"groupId":*groupID});e!=nil{writeJSONError(w,500,"could not queue review email");return}
+ }
   if tx.Commit(r.Context())!=nil{writeJSONError(w,500,"could not commit review");return}
   writeJSON(w,200,map[string]any{"id":*groupID,"status":body.Decision,"orderCount":len(entries)})
   return
@@ -168,6 +174,10 @@ func (h *Handler) ReviewReceipt(w http.ResponseWriter,r *http.Request){
  if err!=nil || tag.RowsAffected()!=1 {writeJSONError(w,409,"receipt could not be reviewed");return}
  _,err=tx.Exec(r.Context(),"INSERT INTO payment_review_events(receipt_id,reviewer_id,decision) VALUES($1,$2,$3)",id,reviewer,body.Decision)
  if err!=nil {writeJSONError(w,500,"could not record review");return}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ code:="PAYMENT_REJECTED";if body.Decision=="approved"{code="PAYMENT_APPROVED"}
+ if _,err=emailnotifications.EnqueueTx(r.Context(),tx,user,code,"receipt:"+id.String(),map[string]any{"receiptId":id});err!=nil{writeJSONError(w,500,"could not queue review email");return}
+ }
  if err=tx.Commit(r.Context());err!=nil {writeJSONError(w,500,"could not finalize review");return}
  writeJSON(w,200,map[string]any{"id":id,"status":body.Decision})
 }

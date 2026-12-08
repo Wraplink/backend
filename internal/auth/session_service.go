@@ -2,6 +2,9 @@ package auth
 
 import (
 	"context"
+ "os"
+ "log/slog"
+ "backend/internal/emailnotifications"
 	"errors"
 	"fmt"
 	"net"
@@ -202,8 +205,16 @@ func (s *SessionService) Rotate(
 			)
 		}
 
-		return nil, ErrRefreshTokenReplay
-	}
+		// Queue after committing revocation so optional mail cannot undo security enforcement.
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
+  if err:=func()error{
+   notificationTx,err:=s.db.Begin(ctx);if err!=nil{return err};defer notificationTx.Rollback(ctx)
+   if _,err=emailnotifications.EnqueueTx(ctx,notificationTx,userID,"SUSPICIOUS_LOGIN",familyID.String(),map[string]any{});err!=nil{return err}
+   return notificationTx.Commit(ctx)
+  }();err!=nil{slog.Warn("could not queue refresh replay notification","error",err)}
+ }
+ return nil, ErrRefreshTokenReplay
+ }
 
 	if !expiresAt.After(time.Now().UTC()) {
 		_, err = tx.Exec(

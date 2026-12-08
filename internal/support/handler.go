@@ -11,6 +11,8 @@ import (
  "github.com/jackc/pgx/v5"
  "github.com/jackc/pgx/v5/pgxpool"
  "backend/internal/requestcontext"
+ "backend/internal/emailnotifications"
+ "os"
 )
 type Handler struct {DB *pgxpool.Pool}
 func NewHandler(db *pgxpool.Pool)*Handler{return &Handler{DB:db}}
@@ -75,6 +77,7 @@ func(h *Handler) Create(w http.ResponseWriter,r *http.Request){
   payload,_:=json.Marshal(map[string]string{"text":"New support ticket #"+strconv.FormatInt(number,10)+" · priority: "+b.Priority+" · category: "+b.Category})
   _,e=tx.Exec(r.Context(),"INSERT INTO slack_outbox(event_key,event_type,payload) VALUES($1,'support.ticket.created',$2)", "ticket:"+ticketID.String(),string(payload))
  }
+ if e==nil && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{_,e=emailnotifications.EnqueueTx(r.Context(),tx,id,"SUPPORT_TICKET_CREATED",ticketID.String(),map[string]any{"ticketId":ticketID})}
  if e!=nil{fail(w,500,"could not create ticket");return}
  if tx.Commit(r.Context())!=nil{fail(w,500,"could not save ticket");return}
  respond(w,201,map[string]any{"id":ticketID,"ticketNumber":number})
@@ -106,9 +109,15 @@ func(h *Handler) message(w http.ResponseWriter,r *http.Request,staff bool){
  if e==pgx.ErrNoRows{fail(w,404,"ticket not found");return};if e!=nil{fail(w,500,"database error");return}
  if status=="closed"{fail(w,409,"closed ticket cannot receive messages");return}
  role:="user";next:="open";if staff{role="support";next="pending"}
- _,e=tx.Exec(r.Context(),"INSERT INTO support_messages(ticket_id,sender_id,sender_role,message) VALUES($1,$2,$3,$4)",tid,id,role,b.Message)
+ var messageID uuid.UUID
+ e=tx.QueryRow(r.Context(),"INSERT INTO support_messages(ticket_id,sender_id,sender_role,message) VALUES($1,$2,$3,$4) RETURNING id",tid,id,role,b.Message).Scan(&messageID)
  if e==nil{_,e=tx.Exec(r.Context(),"UPDATE support_tickets SET status=$2,updated_at=now(),customer_unread=$3,staff_unread=$4 WHERE id=$1",tid,next,staff,!staff)}
  if e==nil && staff {_,e=tx.Exec(r.Context(),"INSERT INTO user_notifications(user_id,type,title,message,link) SELECT user_id,'support','Support reply','A support agent replied to ticket TKT-'||ticket_number,'/support?ticket='||id FROM support_tickets WHERE id=$1 AND COALESCE((SELECT support FROM notification_preferences WHERE user_id=support_tickets.user_id),true)",tid)}
+ if e==nil && staff && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ var recipient uuid.UUID
+ e=tx.QueryRow(r.Context(),"SELECT user_id FROM support_tickets WHERE id=$1",tid).Scan(&recipient)
+ if e==nil{_,e=emailnotifications.EnqueueTx(r.Context(),tx,recipient,"SUPPORT_TICKET_REPLIED",messageID.String(),map[string]any{"ticketId":tid})}
+ }
  if e!=nil{fail(w,500,"could not send message");return}
  if tx.Commit(r.Context())!=nil{fail(w,500,"could not save message");return}
  respond(w,201,map[string]string{"status":next})
@@ -120,8 +129,20 @@ func(h *Handler) updateStatus(w http.ResponseWriter,r *http.Request,staff bool){
  tid,e:=uuid.Parse(chi.URLParam(r,"ticketID"));if e!=nil{fail(w,400,"invalid ticket ID");return}
  var b struct{Status string `json:"status"`};if json.NewDecoder(http.MaxBytesReader(w,r.Body,1024)).Decode(&b)!=nil{fail(w,400,"invalid request");return}
  if staff {if b.Status!="open"&&b.Status!="pending"&&b.Status!="resolved"&&b.Status!="closed"{fail(w,400,"invalid status");return}} else if b.Status!="closed"&&b.Status!="open"{fail(w,403,"invalid customer status");return}
- tag,e:=h.DB.Exec(r.Context(),"UPDATE support_tickets SET status=$3,updated_at=now() WHERE id=$1 AND ($2::boolean OR user_id=$4)",tid,staff,b.Status,id)
- if e!=nil{fail(w,500,"could not update ticket");return};if tag.RowsAffected()==0{fail(w,404,"ticket not found");return}
+ ctx:=r.Context()
+ tx,e:=h.DB.Begin(ctx);if e!=nil{fail(w,500,"database unavailable");return};defer tx.Rollback(ctx)
+ var previous string;var recipient uuid.UUID
+ e=tx.QueryRow(ctx,"SELECT status,user_id FROM support_tickets WHERE id=$1 AND ($2::boolean OR user_id=$3) FOR UPDATE",tid,staff,id).Scan(&previous,&recipient)
+ if e==pgx.ErrNoRows{fail(w,404,"ticket not found");return};if e!=nil{fail(w,500,"could not load ticket");return}
+ if previous!=b.Status{
+ _,e=tx.Exec(ctx,"UPDATE support_tickets SET status=$2,updated_at=now() WHERE id=$1",tid,b.Status)
+ if e==nil && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" && (b.Status=="resolved"||b.Status=="closed"){
+ code:="SUPPORT_TICKET_RESOLVED";if b.Status=="closed"{code="SUPPORT_TICKET_CLOSED"}
+ _,e=emailnotifications.EnqueueTx(ctx,tx,recipient,code,uuid.NewString(),map[string]any{"ticketId":tid})
+ }
+ if e!=nil{fail(w,500,"could not update ticket");return}
+ }
+ if tx.Commit(ctx)!=nil{fail(w,500,"could not save ticket");return}
  respond(w,200,map[string]string{"status":b.Status})
 }
 func(h *Handler) MyStatus(w http.ResponseWriter,r *http.Request){h.updateStatus(w,r,false)}

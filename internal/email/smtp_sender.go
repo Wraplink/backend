@@ -85,7 +85,10 @@ func (s *SMTPSender) send(ctx context.Context,to,subject,body string) error {
  writer,err:=client.Data();if err!=nil{return err}
  if _,err:=writer.Write([]byte(msg));err!=nil{_ = writer.Close();return err}
  if err:=writer.Close();err!=nil{return err}
- return client.Quit()
+ // DATA was accepted by the relay. A subsequent QUIT failure must not
+ // cause the caller to retry an already accepted message.
+ _ = client.Quit()
+ return nil
 }
 
 func buildSMTPMessage(from, recipient *mail.Address, subject, body string) (string, error) {
