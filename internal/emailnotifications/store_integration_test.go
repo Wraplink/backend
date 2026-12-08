@@ -78,6 +78,8 @@ func TestNotificationOutboxIntegration(t *testing.T){
  sendErr=nil;run();assertStatus("retry","sent",2)
  enqueue("permanent");sendErr=permanentFailure{errors.New("invalid recipient")};run();assertStatus("permanent","failed",1)
  sendErr=nil
+ enqueue("obsolete");sendErr=SuppressedError{errors.New("obsolete incident")};run();assertStatus("obsolete","suppressed",1)
+ sendErr=nil
  enqueue("user-disabled")
  if _,err=db.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,'BANDWIDTH_80_PERCENT',false)",user);err!=nil{t.Fatal(err)}
  run();assertStatus("user-disabled","suppressed",1)
