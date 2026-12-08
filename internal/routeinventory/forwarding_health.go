@@ -33,9 +33,10 @@ func nextForwardingState(previous forwardingState, success bool) forwardingState
 	if success {
 		successes := previous.Successes + 1
 		if successes > 2 { successes = 2 }
-		status := "healthy"
-		if previous.Status == "unhealthy" && successes < 2 { status = "unhealthy" }
-		if (previous.Status == "" || previous.Status == "unverified") && successes < 2 { status = "unverified" }
+		status := previous.Status
+		if status == "" { status = "unverified" }
+		if successes >= 2 { status = "healthy" }
+		if status == "healthy" { successes = 2 }
 		return forwardingState{Status: status, Successes: successes}
 	}
 	failures := previous.Failures + 1
