@@ -67,7 +67,7 @@ func TestNotificationOutboxIntegration(t *testing.T){
  allowed,err:=s.Allowed(ctx,user,"DISCOUNT_ASSIGNED");if err!=nil||allowed{t.Fatalf("promotion without consent: %v %v",allowed,err)}
  if _,err=db.Exec(ctx,"CREATE TABLE legal_acceptances(user_id uuid NOT NULL,marketing_consent boolean NOT NULL)");err!=nil{t.Fatal(err)}
  if err=s.SetEnabled(ctx,actor,"DISCOUNT_ASSIGNED",true);err!=nil{t.Fatal(err)}
- if _,err=db.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,\'DISCOUNT_ASSIGNED\',true)",user);err!=nil{t.Fatal(err)}
+ if _,err=db.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,'DISCOUNT_ASSIGNED',true)",user);err!=nil{t.Fatal(err)}
  allowed,err=s.Allowed(ctx,user,"DISCOUNT_ASSIGNED");if err!=nil||allowed{t.Fatalf("missing legal consent: %v %v",allowed,err)}
  if _,err=db.Exec(ctx,"INSERT INTO legal_acceptances VALUES($1,true)",user);err!=nil{t.Fatal(err)}
  allowed,err=s.Allowed(ctx,user,"DISCOUNT_ASSIGNED");if err!=nil||!allowed{t.Fatalf("consented promotion blocked: %v %v",allowed,err)}
@@ -153,4 +153,20 @@ func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
  if rec:=request("POST",path2+"/confirm",confirm,actor);rec.Code!=409{t.Fatalf("cancelled confirmation: %d",rec.Code)}
  count(id2,0)
  if rec:=request("GET","/publications","",actor);rec.Code!=200{t.Fatalf("history: %d %s",rec.Code,rec.Body.String())}
+
+ // Promotional drafts include only opted-in, verified customers.
+ if _,err=s.DB.Exec(ctx,"INSERT INTO legal_acceptances VALUES($1,true),($2,false),($3,true)",a,b,c);err!=nil{t.Fatal(err)}
+ if _,err=s.DB.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,'PROMOTION_AVAILABLE',true),($2,'PROMOTION_AVAILABLE',true),($3,'PROMOTION_AVAILABLE',true)",a,b,c);err!=nil{t.Fatal(err)}
+ if err=s.SetEnabled(ctx,actor,"PROMOTION_AVAILABLE",true);err!=nil{t.Fatal(err)}
+ rec:=request("POST","/publications",`{"code":"PROMOTION_AVAILABLE","audience":"all","userIds":[],"subjectFa":"موضوع","bodyFa":"متن","subjectEn":"Offer","bodyEn":"Body"}`,actor)
+ var promo struct{ID string;RecipientCount int}
+ if rec.Code!=201||json.Unmarshal(rec.Body.Bytes(),&promo)!=nil||promo.RecipientCount!=1{t.Fatalf("promotional draft: %d %s",rec.Code,rec.Body.String())}
+ if rec=request("POST","/publications/"+promo.ID+"/confirm",`{"confirm":true,"recipientCount":1}`,actor);rec.Code!=202{t.Fatalf("promotion confirm: %d %s",rec.Code,rec.Body.String())}
+ count(promo.ID,1)
+ if _,err=s.DB.Exec(ctx,"UPDATE legal_acceptances SET marketing_consent=false WHERE user_id=$1",a);err!=nil{t.Fatal(err)}
+ if _,err=s.DB.Exec(ctx,"UPDATE email_notification_outbox SET available_at=now()+interval '1 hour' WHERE dedupe_key<>$1 AND status='pending'",promo.ID);err!=nil{t.Fatal(err)}
+ worker:=Worker{Store:s,Sender:testSender(func(context.Context,Job)error{t.Error("withdrawn consent reached sender");return nil})}
+ if worked,err:=worker.RunOnce(ctx);err!=nil||!worked{t.Fatalf("promotion worker: %v %v",worked,err)}
+ var status string
+ if err=s.DB.QueryRow(ctx,"SELECT status FROM email_notification_outbox WHERE dedupe_key=$1",promo.ID).Scan(&status);err!=nil||status!="suppressed"{t.Fatalf("promotion status: %s %v",status,err)}
 }
