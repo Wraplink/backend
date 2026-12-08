@@ -88,8 +88,29 @@ CREATE TABLE IF NOT EXISTS email_notification_known_devices (
 CREATE INDEX IF NOT EXISTS email_notification_known_devices_last_seen_idx ON email_notification_known_devices(last_seen_at);
 
 -- Extend the existing constraint for consent-gated promotional publications.
-ALTER TABLE email_notification_publications DROP CONSTRAINT IF EXISTS email_notification_publications_event_code_check;
-ALTER TABLE email_notification_publications ADD CONSTRAINT email_notification_publications_event_code_check CHECK(event_code IN ('SERVICE_ANNOUNCEMENT','NETWORK_MAINTENANCE_SCHEDULED','NETWORK_MAINTENANCE_COMPLETED','TERMS_UPDATED','PRIVACY_POLICY_UPDATED','SERVICE_FEATURE_AVAILABLE','PROMOTION_AVAILABLE','SPECIAL_OFFER'));
+DO $migration$
+BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM pg_constraint
+  WHERE conrelid='email_notification_publications'::regclass
+    AND conname='email_notification_publications_event_code_check'
+    AND pg_get_constraintdef(oid) LIKE '%PROMOTION_AVAILABLE%'
+    AND pg_get_constraintdef(oid) LIKE '%SPECIAL_OFFER%'
+ ) THEN
+  LOCK TABLE email_notification_publications IN ACCESS EXCLUSIVE MODE;
+  IF NOT EXISTS (
+   SELECT 1 FROM pg_constraint
+   WHERE conrelid='email_notification_publications'::regclass
+     AND conname='email_notification_publications_event_code_check'
+     AND pg_get_constraintdef(oid) LIKE '%PROMOTION_AVAILABLE%'
+     AND pg_get_constraintdef(oid) LIKE '%SPECIAL_OFFER%'
+  ) THEN
+   ALTER TABLE email_notification_publications DROP CONSTRAINT IF EXISTS email_notification_publications_event_code_check;
+   ALTER TABLE email_notification_publications ADD CONSTRAINT email_notification_publications_event_code_check CHECK(event_code IN ('SERVICE_ANNOUNCEMENT','NETWORK_MAINTENANCE_SCHEDULED','NETWORK_MAINTENANCE_COMPLETED','TERMS_UPDATED','PRIVACY_POLICY_UPDATED','SERVICE_FEATURE_AVAILABLE','PROMOTION_AVAILABLE','SPECIAL_OFFER'));
+  END IF;
+ END IF;
+END
+$migration$;
 
 -- Persist observed SNI availability across scanner restarts and replicas.
 CREATE TABLE IF NOT EXISTS email_notification_sni_availability (
