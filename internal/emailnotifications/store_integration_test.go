@@ -127,6 +127,7 @@ func TestNotificationOutboxIntegration(t *testing.T){
  testPublications(t,ctx,s,actor)
  testUnusualUsage(t,ctx,s,actor)
  testSNIAvailability(t,ctx,s)
+ testActivationDelivery(t,ctx,s)
 }
 
 func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
@@ -257,4 +258,41 @@ func testSNIAvailability(t *testing.T,ctx context.Context,s Store){
  var unmatched int
  if err:=s.DB.QueryRow(ctx,`SELECT count(*) FROM email_notification_outbox r WHERE r.event_code=$1 AND NOT EXISTS
  (SELECT 1 FROM email_notification_outbox d WHERE d.event_code=$2 AND d.user_id=r.user_id AND d.dedupe_key=r.dedupe_key AND d.status='sent')`,up,down).Scan(&unmatched);err!=nil||unmatched!=0{t.Fatalf("unmatched recovery count=%d err=%v",unmatched,err)}
+}
+
+type activationTestTransport func(context.Context,string,string,string)error
+func(f activationTestTransport) SendNotification(ctx context.Context,to,subject,body string)error{return f(ctx,to,subject,body)}
+
+func testActivationDelivery(t *testing.T,ctx context.Context,s Store){
+ t.Helper()
+ exec:=func(q string,args ...any){t.Helper();if _,err:=s.DB.Exec(ctx,q,args...);err!=nil{t.Fatal(err)}}
+ exec("ALTER TABLE users ADD COLUMN email text NOT NULL DEFAULT 'test@example.invalid'")
+ exec("ALTER TABLE user_subscriptions ADD COLUMN plan_name text NOT NULL DEFAULT 'Test plan', ADD COLUMN order_number bigint NOT NULL DEFAULT 1, ADD COLUMN activated_at timestamptz")
+ u,p:=uuid.New(),uuid.New()
+ activated:=time.Now().UTC().Truncate(time.Microsecond)
+ exec("INSERT INTO users(id,email_verified,account_status) VALUES($1,true,'active')",u)
+ exec("INSERT INTO user_subscriptions(id,user_id,status,starts_at,expires_at,unlimited_bandwidth,used_bytes,data_limit_bytes,activated_at) VALUES($1,$2,'active',now()-interval '1 hour',now()+interval '1 hour',false,0,1000,$3)",p,u,activated)
+ payload,err:=json.Marshal(map[string]any{"subscriptionId":p,"activatedAt":activated});if err!=nil{t.Fatal(err)}
+ calls:=0
+ sender:=SubscriptionSender{Store:s,Transport:activationTestTransport(func(context.Context,string,string,string)error{calls++;return nil})}
+ check:=func(code string,want bool){
+ t.Helper()
+ before:=calls
+ err:=sender.Send(ctx,Job{UserID:u,Code:code,Payload:payload})
+ if want{if err!=nil||calls!=before+1{t.Fatalf("%s expected delivery: %v",code,err)}}else{var suppressed SuppressedError;if !errors.As(err,&suppressed)||calls!=before{t.Fatalf("%s expected suppression: %v",code,err)}}
+ }
+ for _,code:=range []string{"PLAN_ACTIVATED","STARTER_PLAN_ACTIVATED","FREE_PLAN_ACTIVATED"}{
+ exec("UPDATE user_subscriptions SET used_bytes=0,unlimited_bandwidth=false,expires_at=now()+interval '1 hour' WHERE id=$1",p)
+ check(code,true)
+ exec("UPDATE user_subscriptions SET used_bytes=1000 WHERE id=$1",p)
+ check(code,false)
+ exec("UPDATE user_subscriptions SET unlimited_bandwidth=true WHERE id=$1",p)
+ check(code,true)
+ exec("UPDATE user_subscriptions SET expires_at=now()-interval '1 minute' WHERE id=$1",p)
+ check(code,false)
+ }
+ exec("UPDATE user_subscriptions SET expires_at=now()+interval '1 hour',activated_at=activated_at+interval '1 second' WHERE id=$1",p)
+ check("PLAN_ACTIVATED",false)
+ exec("UPDATE users SET account_status='deleted' WHERE id=$1",u)
+ check("FREE_PLAN_ACTIVATED",false)
 }
