@@ -1,6 +1,11 @@
 package email
 
 import (
+ "bufio"
+ "context"
+ "fmt"
+ "net"
+ "time"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -47,4 +52,39 @@ func TestBuildSMTPMessageHeaders(t *testing.T) {
 		}
 		lastID = id
 	}
+}
+
+func TestSMTPAcceptanceBeforeQuit(t *testing.T) {
+ for _,tc:=range []struct{name,reply string;wantError bool}{
+ {"accepted then disconnected","250 queued",false},
+ {"rejected DATA","550 rejected",true},
+ }{
+ t.Run(tc.name,func(t *testing.T){
+ listener,err:=net.Listen("tcp","127.0.0.1:0");if err!=nil{t.Fatal(err)}
+ defer listener.Close()
+ done:=make(chan error,1)
+ go func(){
+ conn,err:=listener.Accept();if err!=nil{done<-err;return}
+ defer conn.Close()
+ conn.SetDeadline(time.Now().Add(5*time.Second))
+ r:=bufio.NewReader(conn)
+ reply:=func(s string)error{_,err:=fmt.Fprintf(conn,"%s\r\n",s);return err}
+ if err=reply("220 test SMTP");err!=nil{done<-err;return}
+ for _,step:=range []struct{prefix,response string}{{"EHLO ","250 localhost"},{"MAIL FROM:","250 OK"},{"RCPT TO:","250 OK"},{"DATA","354 continue"}}{
+ line,e:=r.ReadString('\n');if e!=nil||!strings.HasPrefix(line,step.prefix){done<-fmt.Errorf("expected %s: %q %v",step.prefix,line,e);return}
+ if e=reply(step.response);e!=nil{done<-e;return}
+ }
+ for {line,e:=r.ReadString('\n');if e!=nil{done<-e;return};if line==".\r\n"{break}}
+ done<-reply(tc.reply)
+ // Close without acknowledging QUIT.
+ }()
+ // Direct construction is confined to this loopback test; production
+ // configuration still enforces the internal-relay plaintext restriction.
+ sender:=&SMTPSender{config:SMTPConfig{Host:"127.0.0.1",Port:listener.Addr().(*net.TCPAddr).Port,From:"no-reply@example.com",AllowPlaintextInternal:true}}
+ ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+ err=sender.send(ctx,"user@example.com","test","body")
+ if (err!=nil)!=tc.wantError{t.Fatalf("send error=%v wantError=%v",err,tc.wantError)}
+ if err=<-done;err!=nil{t.Fatal(err)}
+ })
+ }
 }
