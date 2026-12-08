@@ -65,6 +65,21 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  }else if job.Code=="BANDWIDTH_100_PERCENT"{
  if unlimited||quota<=0||used<quota{return SuppressedError{errors.New("bandwidth exhaustion no longer applicable")}}
  }else if !end.After(now)||status!="active"{return SuppressedError{errors.New("reminder no longer applicable")}}
+ // Suppress a lower threshold only when a higher-priority occurrence was
+ // actually queued and has not been suppressed or permanently failed.
+ if strings.HasPrefix(job.Code,"BANDWIDTH_")&&strings.HasSuffix(job.Code,"_PERCENT"){
+ var percent int64
+ if _,err:=fmt.Sscanf(job.Code,"BANDWIDTH_%d_PERCENT",&percent);err!=nil{return permanentFailure{err}}
+ var higher []string
+ for _,threshold:=range bandwidthThresholds{if threshold>percent{higher=append(higher,fmt.Sprintf("BANDWIDTH_%d_PERCENT",threshold))}}
+ if len(higher)>0{
+ var superseded bool
+ key:=payload.SubscriptionID.String()+":"+end.UTC().Format(time.RFC3339Nano)
+ err:=s.Store.DB.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM email_notification_outbox WHERE user_id=$1 AND dedupe_key=$2 AND event_code=ANY($3::text[]) AND status IN ('pending','processing','sent'))`,job.UserID,key,higher).Scan(&superseded)
+ if err!=nil{return err}
+ if superseded{return SuppressedError{errors.New("higher bandwidth notification already queued")}}
+ }
+ }
  code:=job.Code
  if code=="STARTER_PLAN_EXPIRED"{code="PLAN_EXPIRED"}
  subject,body,err:=renderSubscription(code,locale,plan,end,used,quota,unlimited,s.FrontendURL)
