@@ -81,12 +81,16 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  if interval<=0{interval=time.Minute}
  ticker:=time.NewTicker(interval)
  defer ticker.Stop()
+ var nextUsageScan time.Time
  for{
  for _,scan:=range []struct{name string;run func(context.Context)error}{
- {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},{"known-devices",s.CleanupKnownDevices},{"unusual-usage",s.ScanUnusualUsage},
+ {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},{"known-devices",s.CleanupKnownDevices},
  }{
  if ctx.Err()!=nil{return ctx.Err()}
  if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
+ }
+ if !time.Now().Before(nextUsageScan){
+ if err:=s.ScanUnusualUsage(ctx);err!=nil{slog.Warn("email notification scan failed","scanner","unusual-usage","error",err);nextUsageScan=time.Now().Add(5*time.Minute)}else{nextUsageScan=time.Now().Add(time.Hour)}
  }
  select{case <-ctx.Done():return ctx.Err();case <-ticker.C:}
  }
@@ -148,6 +152,9 @@ func(s Store) CleanupKnownDevices(ctx context.Context)error{
 
  // ScanUnusualUsage compares complete UTC days using persisted accounting reports.
  func(s Store) ScanUnusualUsage(ctx context.Context)error{
+ var enabled bool
+ if err:=s.DB.QueryRow(ctx,`SELECT COALESCE((SELECT enabled FROM email_notification_settings WHERE event_code='BANDWIDTH_UNUSUAL_USAGE'),false) AND COALESCE((SELECT enabled FROM email_notification_global WHERE singleton),false)`).Scan(&enabled);err!=nil{return err}
+ if !enabled{return nil}
  _,err:=s.DB.Exec(ctx,`WITH boundary AS (SELECT date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS today),
  daily AS (SELECT r.user_id,(r.reported_at AT TIME ZONE 'UTC')::date AS day,
  sum(r.upload_bytes::numeric+r.download_bytes::numeric) AS bytes
@@ -157,7 +164,7 @@ func(s Store) CleanupKnownDevices(ctx context.Context)error{
  candidates AS (SELECT d.user_id,d.day,d.bytes,avg(h.bytes) AS baseline
  FROM daily d JOIN daily h ON h.user_id=d.user_id AND h.day BETWEEN d.day-7 AND d.day-1
  CROSS JOIN boundary b WHERE d.day=(b.today AT TIME ZONE 'UTC')::date-1
- GROUP BY d.user_id,d.day,d.bytes HAVING count(*)=7)
+ GROUP BY d.user_id,d.day,d.bytes HAVING count(*)=7 AND avg(h.bytes)>0)
  INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
  SELECT c.user_id,'BANDWIDTH_UNUSUAL_USAGE',c.day::text,jsonb_build_object('day',c.day,'bytes',c.bytes,'baseline',c.baseline)
  FROM candidates c JOIN users u ON u.id=c.user_id
