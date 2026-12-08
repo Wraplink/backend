@@ -15,19 +15,17 @@ var (
 	ErrInvalidConnectionMode = errors.New("invalid connection mode")
 )
 
-// ConnectionMode is a per-user preference. Smart preserves existing managed
-// DNS behavior; gaming and streaming select tagged domain policies.
+// ConnectionMode selects automatic gaming routing or selective developer routing.
 type ConnectionMode string
 
 const (
-	ConnectionModeSmart     ConnectionMode = "smart"
 	ConnectionModeGaming    ConnectionMode = "gaming"
-	ConnectionModeStreaming ConnectionMode = "streaming"
+	ConnectionModeDeveloper ConnectionMode = "developer"
 )
 
 func (m ConnectionMode) Valid() bool {
 	switch m {
-	case ConnectionModeSmart, ConnectionModeGaming, ConnectionModeStreaming:
+	case ConnectionModeGaming, ConnectionModeDeveloper:
 		return true
 	default:
 		return false
