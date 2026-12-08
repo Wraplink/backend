@@ -7,6 +7,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
+	"io"
 	"strings"
 	"time"
 
@@ -42,13 +44,18 @@ func nextForwardingState(previous forwardingState, success bool) forwardingState
 	failures := previous.Failures + 1
 	if failures > 3 { failures = 3 }
 	status := "degraded"
-	if failures >= 3 { status = "unhealthy" }
+	if failures >= 3 || previous.Status == "unhealthy" { status = "unhealthy" }
 	return forwardingState{Status: status, Failures: failures}
 }
 
 // ReportForwardingHealth accepts a probe observation for an enabled IP owned by the reporting agent.
 func (h Handler) ReportForwardingHealth(w http.ResponseWriter, r *http.Request) {
-	if h.ControlKey == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Network-Control-Key")), []byte(h.ControlKey)) != 1 {
+	key := strings.TrimSpace(os.Getenv("WRAPLINK_FORWARDING_MONITOR_KEY"))
+	if key == "" || h.DB == nil {
+		http.Error(w, "monitoring unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Forwarding-Monitor-Key")), []byte(key)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -56,6 +63,10 @@ func (h Handler) ReportForwardingHealth(w http.ResponseWriter, r *http.Request) 
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if dec.Decode(new(any)) != io.EOF {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
@@ -90,7 +101,7 @@ func (h Handler) ReportForwardingHealth(w http.ResponseWriter, r *http.Request) 
 
 	var ipID string
 	err = tx.QueryRow(r.Context(), `SELECT id::text FROM network_route_agent_ips
- WHERE agent_id=$1 AND public_ip=$2::inet AND enabled=true FOR SHARE`, req.AgentID, ip.String()).Scan(&ipID)
+ WHERE agent_id=$1 AND public_ip=$2::inet AND enabled=true FOR UPDATE`, req.AgentID, ip.String()).Scan(&ipID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "agent or enabled route IP not found", http.StatusNotFound)
 		return
@@ -112,6 +123,9 @@ func (h Handler) ReportForwardingHealth(w http.ResponseWriter, r *http.Request) 
 	if err == nil && !req.CheckedAt.After(lastChecked) {
 		http.Error(w, "duplicate or out-of-order measurement", http.StatusConflict)
 		return
+	}
+	if !lastChecked.IsZero() && req.CheckedAt.Sub(lastChecked) > 2*time.Minute {
+		previous = forwardingState{Status: "unverified"}
 	}
 	next := nextForwardingState(previous, req.Success)
 	var latency any
