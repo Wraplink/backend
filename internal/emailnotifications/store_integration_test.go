@@ -111,6 +111,7 @@ func TestNotificationOutboxIntegration(t *testing.T){
  worked,err:=w.RunOnce(ctx);if err!=nil||worked{t.Fatalf("expected empty queue: %v %v",worked,err)}
  testPublications(t,ctx,s,actor)
  testUnusualUsage(t,ctx,s,actor)
+ testSNIAvailability(t,ctx,s)
 }
 
 func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
@@ -200,4 +201,37 @@ func testUnusualUsage(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
  assertCount(1)
  var got uuid.UUID
  if err=s.DB.QueryRow(ctx,"SELECT user_id FROM email_notification_outbox WHERE event_code='BANDWIDTH_UNUSUAL_USAGE'").Scan(&got);err!=nil||got!=a{t.Fatalf("wrong anomaly recipient: %v %v",got,err)}
+}
+
+func testSNIAvailability(t *testing.T,ctx context.Context,s Store){
+ t.Helper()
+ exec:=func(q string,args ...any){t.Helper();if _,err:=s.DB.Exec(ctx,q,args...);err!=nil{t.Fatal(err)}}
+ exec("CREATE TABLE network_agent_health(id text PRIMARY KEY,sni_capacity int,status text,last_seen_at timestamptz)")
+ exec("CREATE TABLE user_subscriptions(id uuid PRIMARY KEY,user_id uuid,status text,starts_at timestamptz,expires_at timestamptz,unlimited_bandwidth boolean,used_bytes bigint,data_limit_bytes bigint)")
+ exec("CREATE TABLE network_entitlements(user_id uuid,subscription_id uuid,status text,last_activity_at timestamptz)")
+ a,b,p,q:=uuid.New(),uuid.New(),uuid.New(),uuid.New()
+ exec("INSERT INTO users VALUES($1,true,'active'),($2,true,'active')",a,b)
+ exec("INSERT INTO user_subscriptions VALUES($1,$2,'active',now()-interval '1 day',now()+interval '1 day',false,0,1000),($3,$4,'active',now()-interval '1 day',now()+interval '1 day',false,1000,1000)",p,a,q,b)
+ exec("INSERT INTO network_entitlements VALUES($1,$2,'active',now()),($3,$4,'active',now())",a,p,b,q)
+ scan:=func(){t.Helper();if err:=s.ScanSNIAvailability(ctx);err!=nil{t.Fatal(err)}}
+ count:=func(code string,want int){t.Helper();var n int;if err:=s.DB.QueryRow(ctx,"SELECT count(*) FROM email_notification_outbox WHERE event_code=$1",code).Scan(&n);err!=nil||n!=want{t.Fatalf("%s count=%d want=%d err=%v",code,n,want,err)}}
+ down,up:="NETWORK_SERVICE_INTERRUPTED","NETWORK_SERVICE_RESTORED"
+ scan();count(down,0)
+ exec("INSERT INTO network_agent_health VALUES('a',100,'online',now()-interval '6 minutes'),('b',100,'online',now())")
+ scan();count(down,0)
+ exec("UPDATE network_agent_health SET last_seen_at=now()-interval '6 minutes'")
+ var wg sync.WaitGroup
+ errs:=make(chan error,8)
+ for i:=0;i<8;i++{wg.Add(1);go func(){defer wg.Done();errs<-s.ScanSNIAvailability(ctx)}()}
+ wg.Wait();close(errs);for err:=range errs{if err!=nil{t.Fatal(err)}}
+ count(down,1)
+ var recipient uuid.UUID
+ if err:=s.DB.QueryRow(ctx,"SELECT user_id FROM email_notification_outbox WHERE event_code=$1",down).Scan(&recipient);err!=nil||recipient!=a{t.Fatalf("incorrect recipient %v %v",recipient,err)}
+ exec("UPDATE email_notification_outbox SET status='sent',sent_at=now() WHERE event_code=$1",down)
+ exec("UPDATE network_agent_health SET last_seen_at=now() WHERE id='b'")
+ scan();scan();count(up,1)
+ exec("UPDATE network_agent_health SET last_seen_at=now()-interval '6 minutes'")
+ scan();count(down,2)
+ exec("UPDATE network_agent_health SET last_seen_at=now() WHERE id='a'")
+ scan();count(up,1)
 }
