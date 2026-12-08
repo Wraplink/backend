@@ -56,13 +56,13 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  FROM users u JOIN user_subscriptions p ON p.user_id=u.id
  WHERE u.id=$1 AND p.id=$2 AND p.expires_at IS NOT NULL`,job.UserID,payload.SubscriptionID).
  Scan(&recipient,&locale,&verified,&plan,&status,&end,&used,&quota,&unlimited)
- if errors.Is(err,pgx.ErrNoRows){return permanentFailure{errors.New("subscription or recipient no longer exists")}}
+ if errors.Is(err,pgx.ErrNoRows){return SuppressedError{errors.New("subscription or recipient no longer exists")}}
  if err!=nil{return err}
- if !verified||!end.Equal(payload.ExpiresAt)||(status!="active"&&status!="expired"){return permanentFailure{errors.New("notification no longer applicable")}}
+ if !verified||!end.Equal(payload.ExpiresAt)||(status!="active"&&status!="expired"){return SuppressedError{errors.New("notification no longer applicable")}}
  now:=time.Now()
  if job.Code=="PLAN_EXPIRED"||job.Code=="STARTER_PLAN_EXPIRED" {
- if end.After(now){return permanentFailure{errors.New("plan not expired")}}
- }else if !end.After(now)||status!="active"{return permanentFailure{errors.New("reminder no longer applicable")}}
+ if end.After(now){return SuppressedError{errors.New("plan not expired")}}
+ }else if !end.After(now)||status!="active"{return SuppressedError{errors.New("reminder no longer applicable")}}
  code:=job.Code
  if code=="STARTER_PLAN_EXPIRED"{code="PLAN_EXPIRED"}
  subject,body,err:=renderSubscription(code,locale,plan,end,used,quota,unlimited,s.FrontendURL)
