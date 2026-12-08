@@ -68,11 +68,24 @@ func TestNotificationOutboxIntegration(t *testing.T){
  if _,err=db.Exec(ctx,"CREATE TABLE legal_acceptances(user_id uuid NOT NULL,marketing_consent boolean NOT NULL)");err!=nil{t.Fatal(err)}
  if err=s.SetEnabled(ctx,actor,"DISCOUNT_ASSIGNED",true);err!=nil{t.Fatal(err)}
  if _,err=db.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,'DISCOUNT_ASSIGNED',true)",user);err!=nil{t.Fatal(err)}
+ checkPreference:=func(want bool){
+ t.Helper()
+ req:=httptest.NewRequest("GET","/preferences",nil).WithContext(requestcontext.WithUserID(ctx,user))
+ rec:=httptest.NewRecorder()
+ AdminHandler{Store:s}.Preferences(rec,req)
+ var response struct{Events []struct{Code string;Enabled,EffectiveEnabled bool}}
+ if rec.Code!=200||json.Unmarshal(rec.Body.Bytes(),&response)!=nil{t.Fatalf("preferences response: %d %s",rec.Code,rec.Body.String())}
+ for _,event:=range response.Events{if event.Code=="DISCOUNT_ASSIGNED"{if !event.Enabled||event.EffectiveEnabled!=want{t.Fatalf("unexpected promotional preference: %+v",event)};return}}
+ t.Fatal("missing discount preference")
+ }
  allowed,err=s.Allowed(ctx,user,"DISCOUNT_ASSIGNED");if err!=nil||allowed{t.Fatalf("missing legal consent: %v %v",allowed,err)}
+ checkPreference(false)
  if _,err=db.Exec(ctx,"INSERT INTO legal_acceptances VALUES($1,true)",user);err!=nil{t.Fatal(err)}
  allowed,err=s.Allowed(ctx,user,"DISCOUNT_ASSIGNED");if err!=nil||!allowed{t.Fatalf("consented promotion blocked: %v %v",allowed,err)}
+ checkPreference(true)
  if _,err=db.Exec(ctx,"UPDATE legal_acceptances SET marketing_consent=false WHERE user_id=$1",user);err!=nil{t.Fatal(err)}
  allowed,err=s.Allowed(ctx,user,"DISCOUNT_ASSIGNED");if err!=nil||allowed{t.Fatalf("withdrawn consent allowed: %v %v",allowed,err)}
+ checkPreference(false)
  enqueue("retry");sendErr=errors.New("temporary");run();assertStatus("retry","pending",1)
  if _,err=db.Exec(ctx,"UPDATE email_notification_outbox SET available_at=now() WHERE dedupe_key='retry'");err!=nil{t.Fatal(err)}
  sendErr=nil;run();assertStatus("retry","sent",2)
