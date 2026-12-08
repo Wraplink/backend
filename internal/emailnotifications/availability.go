@@ -17,6 +17,16 @@ func(s Store) ScanSNIAvailability(ctx context.Context)error{
  var previous bool
  var incident *uuid.UUID
  if err=tx.QueryRow(ctx,"SELECT healthy,incident_id FROM email_notification_sni_availability WHERE singleton FOR UPDATE").Scan(&previous,&incident);err!=nil{return err}
+ if previous&&healthy{
+ // Reconcile interruption deliveries that completed after recovery was recorded.
+ if _,err=tx.Exec(ctx,`INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
+ SELECT o.user_id,'NETWORK_SERVICE_RESTORED',o.dedupe_key,o.payload
+ FROM email_notification_outbox o CROSS JOIN email_notification_sni_availability a
+ WHERE a.singleton AND a.healthy AND o.event_code='NETWORK_SERVICE_INTERRUPTED'
+ AND o.status='sent' AND o.sent_at>=a.observed_at AND o.created_at<=a.observed_at
+ AND o.sent_at>=now()-interval '24 hours'
+ ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`);err!=nil{return err}
+ }
  if previous==healthy||(!previous&&!recovered){return tx.Commit(ctx)}
  if previous{
  id:=uuid.New()
