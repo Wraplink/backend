@@ -110,6 +110,7 @@ func TestNotificationOutboxIntegration(t *testing.T){
  assertStatus("concurrent","sent",1)
  worked,err:=w.RunOnce(ctx);if err!=nil||worked{t.Fatalf("expected empty queue: %v %v",worked,err)}
  testPublications(t,ctx,s,actor)
+ testUnusualUsage(t,ctx,s,actor)
 }
 
 func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
@@ -169,4 +170,34 @@ func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
  if worked,err:=worker.RunOnce(ctx);err!=nil||!worked{t.Fatalf("promotion worker: %v %v",worked,err)}
  var status string
  if err=s.DB.QueryRow(ctx,"SELECT status FROM email_notification_outbox WHERE dedupe_key=$1",promo.ID).Scan(&status);err!=nil||status!="suppressed"{t.Fatalf("promotion status: %s %v",status,err)}
+}
+
+func testUnusualUsage(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
+ t.Helper()
+ a,b,c,d:=uuid.New(),uuid.New(),uuid.New(),uuid.New()
+ _,err:=s.DB.Exec(ctx,"CREATE TABLE traffic_usage_reports(user_id uuid NOT NULL,reported_at timestamptz NOT NULL,upload_bytes bigint NOT NULL,download_bytes bigint NOT NULL)")
+ if err!=nil{t.Fatal(err)}
+ _,err=s.DB.Exec(ctx,"INSERT INTO users VALUES($1,true,'active'),($2,true,'active'),($3,true,'active'),($4,true,'active')",a,b,c,d)
+ if err!=nil{t.Fatal(err)}
+ for i:=1;i<=8;i++{
+ for j,u:=range []uuid.UUID{a,b,c,d}{
+ if j==2&&i==8{continue}
+ bytes:=int64(1000000000)
+ if i==1&&j!=1{bytes=6000000000}
+ if _,err=s.DB.Exec(ctx,`INSERT INTO traffic_usage_reports VALUES($1,(date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')-$2::int*interval '24 hours'+interval '1 hour',$3,0)`,u,i,bytes);err!=nil{t.Fatal(err)}
+ }
+ }
+ if _,err=s.DB.Exec(ctx,"INSERT INTO email_notification_preferences(user_id,event_code,enabled) VALUES($1,'BANDWIDTH_UNUSUAL_USAGE',false)",d);err!=nil{t.Fatal(err)}
+ assertCount:=func(want int){
+ t.Helper()
+ var n int
+ if err:=s.DB.QueryRow(ctx,"SELECT count(*) FROM email_notification_outbox WHERE event_code='BANDWIDTH_UNUSUAL_USAGE'").Scan(&n);err!=nil||n!=want{t.Fatalf("anomaly count %d want %d: %v",n,want,err)}
+ }
+ if err=s.ScanUnusualUsage(ctx);err!=nil{t.Fatal(err)}
+ assertCount(0)
+ if err=s.SetEnabled(ctx,actor,"BANDWIDTH_UNUSUAL_USAGE",true);err!=nil{t.Fatal(err)}
+ for i:=0;i<2;i++{if err=s.ScanUnusualUsage(ctx);err!=nil{t.Fatal(err)}}
+ assertCount(1)
+ var got uuid.UUID
+ if err=s.DB.QueryRow(ctx,"SELECT user_id FROM email_notification_outbox WHERE event_code='BANDWIDTH_UNUSUAL_USAGE'").Scan(&got);err!=nil||got!=a{t.Fatalf("wrong anomaly recipient: %v %v",got,err)}
 }
