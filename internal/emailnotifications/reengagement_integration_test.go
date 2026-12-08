@@ -23,6 +23,12 @@ func testReengagement(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
  for _,code:=range []string{"USER_INACTIVE","USER_NO_PLAN_PURCHASED"}{if err:=s.SetEnabled(ctx,actor,code,true);err!=nil{t.Fatal(err)}}
  scan();count(0)
  exec("INSERT INTO legal_acceptances VALUES($1,true)",user)
+ exec("UPDATE email_notification_preferences SET enabled=false WHERE user_id=$1",user)
+ scan();count(0)
+ exec("UPDATE email_notification_preferences SET enabled=true WHERE user_id=$1",user)
+ exec("UPDATE email_notification_marketing_settings SET inactivity_days=60,purchase_days=60 WHERE singleton")
+ scan();count(0)
+ exec("UPDATE email_notification_marketing_settings SET inactivity_days=30,purchase_days=7 WHERE singleton")
  var wg sync.WaitGroup
  errs:=make(chan error,8)
  for i:=0;i<8;i++{wg.Add(1);go func(){defer wg.Done();errs<-s.ScanReengagement(ctx)}()}
