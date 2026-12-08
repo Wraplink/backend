@@ -120,3 +120,13 @@ CREATE TABLE IF NOT EXISTS email_notification_sni_availability (
  observed_at timestamptz NOT NULL DEFAULT now(),
  CHECK(healthy = (incident_id IS NULL))
 );
+
+CREATE TABLE IF NOT EXISTS email_notification_marketing_settings (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ inactivity_days integer NOT NULL DEFAULT 30 CHECK(inactivity_days BETWEEN 7 AND 365),
+ purchase_days integer NOT NULL DEFAULT 7 CHECK(purchase_days BETWEEN 1 AND 365),
+ cooldown_days integer NOT NULL DEFAULT 7 CHECK(cooldown_days BETWEEN 7 AND 365),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ updated_by uuid
+);
+INSERT INTO email_notification_marketing_settings(singleton) VALUES(true) ON CONFLICT DO NOTHING;
