@@ -29,6 +29,9 @@ type PermanentError interface {
  Permanent() bool
 }
 
+// SuppressedError indicates a job that is no longer applicable, not a delivery failure.
+type SuppressedError struct{ error }
+
 type Worker struct {
  Store Store
  Sender Sender
@@ -69,6 +72,8 @@ func (w Worker) RunOnce(ctx context.Context) (bool,error) {
  var permanent PermanentError
  if errors.As(sendErr,&permanent)&&permanent.Permanent(){status,code="failed","permanent_failure"}
  if job.Attempt>=maxAttempts{status="failed"}
+ var suppressed SuppressedError
+ if errors.As(sendErr,&suppressed){status,code="suppressed","obsolete"}
  }
  }
  // Persist the outcome even if the worker's parent context was cancelled.
