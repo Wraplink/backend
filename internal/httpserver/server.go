@@ -160,6 +160,7 @@ func NewRouter(
         monitor.Get("/dns-queries",dnsRegistryHandler.AdminDNSQueries)
         manage.Delete("/dns-queries",dnsRegistryHandler.AdminClearDNSQueries)
         monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
+        monitor.Get("/gaming-health", routeInventoryHandler.AdminGamingHealth)
         if onlineHandler!=nil {
           online:=onlineHandler
           monitor.Get("/sessions",online.ListSessions)
