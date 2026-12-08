@@ -52,8 +52,32 @@ jobs:
           migrate="$(go env GOPATH)/bin/migrate"
           version="$("$migrate" -path migrations -database "$TEST_DATABASE_URL" version 2>&1)"
           if [ "$version" = "107" ]; then
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users(id,email,full_name,account_status,email_verified) VALUES
+          ('00000000-0000-4000-8000-000000000107','migration107@example.invalid','Migration test','active',true);
+          INSERT INTO admin_section_permissions(user_id,permission) VALUES
+          ('00000000-0000-4000-8000-000000000107','email_notifications');
+          INSERT INTO admin_permission_events(actor_id,target_id,permission,enabled) VALUES
+          ('00000000-0000-4000-8000-000000000107','00000000-0000-4000-8000-000000000107','email_notifications',true);
+          SQL
             "$migrate" -path migrations -database "$TEST_DATABASE_URL" down 1
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $check$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM admin_section_permissions WHERE user_id='00000000-0000-4000-8000-000000000107' AND permission='email_notifications') THEN
+              RAISE EXCEPTION 'notification grant survived rollback';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM admin_permission_events WHERE target_id='00000000-0000-4000-8000-000000000107' AND permission='email_notifications') THEN
+              RAISE EXCEPTION 'notification audit history lost during rollback';
+            END IF;
+          END
+          $check$;
+          SQL
             "$migrate" -path migrations -database "$TEST_DATABASE_URL" up 1
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DELETE FROM admin_permission_events WHERE target_id='00000000-0000-4000-8000-000000000107';
+          DELETE FROM users WHERE id='00000000-0000-4000-8000-000000000107';
+          SQL
           else
             echo "Skipping targeted rollback: migration 107 is not the latest version ($version)"
           fi
