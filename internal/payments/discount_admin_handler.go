@@ -111,14 +111,24 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  id,err:=uuid.Parse(chi.URLParam(r,"discountID"));if err!=nil {writeJSONError(w,400,"invalid discount ID");return}
  if h.discountMailer==nil {writeJSONError(w,503,"discount email delivery unavailable");return}
  var recipient,code,typ,currency string
+ var recipientID uuid.UUID
  var value int64
  var expires *time.Time
- err=h.service.repository.db.QueryRow(r.Context(),`SELECT u.email,d.code,d.discount_type,d.discount_value,COALESCE(d.currency,''),d.expires_at
+ err=h.service.repository.db.QueryRow(r.Context(),`SELECT u.id,u.email,d.code,d.discount_type,d.discount_value,COALESCE(d.currency,''),d.expires_at
  FROM discount_codes d JOIN users u ON u.id=d.assigned_user_id
- WHERE d.id=$1 AND d.active AND u.email_verified AND u.account_status <> 'deleted'
- AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipient,&code,&typ,&value,&currency,&expires)
+ WHERE d.id=$1 AND d.active AND u.email_verified AND u.account_status = 'active'
+ AND (d.starts_at IS NULL OR d.starts_at<=now()) AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.max_redemptions IS NULL OR d.redemptions<d.max_redemptions)`,id).Scan(&recipientID,&recipient,&code,&typ,&value,&currency,&expires)
  if errors.Is(err,pgx.ErrNoRows){writeJSONError(w,409,"private discount or verified recipient unavailable");return}
  if err!=nil {writeJSONError(w,500,"database error");return}
+ // Manual sends must respect consent even when the optional worker is disabled.
+ var consent bool
+ if err=h.service.repository.db.QueryRow(r.Context(),`SELECT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND NOT marketing_consent)`,recipientID).Scan(&consent);err!=nil{writeJSONError(w,500,"could not verify marketing consent");return}
+ if !consent{writeJSONError(w,409,"recipient has not granted marketing consent");return}
+ if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
+ allowed,err:=(emailnotifications.Store{DB:h.service.repository.db}).Allowed(r.Context(),recipientID,"DISCOUNT_ASSIGNED")
+ if err!=nil{writeJSONError(w,500,"could not verify notification preferences");return}
+ if !allowed{writeJSONError(w,409,"discount email notifications are disabled");return}
+ }
  description:=fmt.Sprintf("مبلغ تخفیف / Discount: %d minor units (%s)",value,currency)
  if typ=="percent" {description=fmt.Sprintf("درصد تخفیف / Discount: %d.%02d%%",value/100,value%100)}
  if expires!=nil {description+="\nتاریخ انقضا / Expires: "+expires.UTC().Format(time.RFC3339)}
