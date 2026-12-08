@@ -46,6 +46,13 @@ jobs:
       - name: Apply PostgreSQL migrations
         run: $(go env GOPATH)/bin/migrate -path migrations -database "$TEST_DATABASE_URL" up
 
+      - name: Verify notification permission migration rollback and reapply
+        run: |
+          set -eu
+          migrate="$(go env GOPATH)/bin/migrate"
+          "$migrate" -path migrations -database "$TEST_DATABASE_URL" down 1
+          "$migrate" -path migrations -database "$TEST_DATABASE_URL" up 1
+
       - name: Test before formatting audit
         run: go test ./...
 
