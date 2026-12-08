@@ -50,7 +50,7 @@ func (h Handler) ReportGamingHealth(w http.ResponseWriter, r *http.Request) {
 	edgeProbe := req.Kind == "sni" || req.Kind == "origin_dns"
 	now := time.Now().UTC()
 	req.CheckedAt = req.CheckedAt.UTC().Truncate(time.Microsecond)
-	if ip == nil || req.Success == nil || len(req.Domain) == 0 || len(req.Domain) > 253 ||
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || net.ParseIP(req.Domain) != nil || req.Success == nil || len(req.Domain) == 0 || len(req.Domain) > 253 ||
 		len(req.AgentID) > 128 || len(req.FailureReason) > 512 ||
 		(!controllerProbe && !edgeProbe) ||
 		(controllerProbe && req.AgentID != "") || (edgeProbe && req.AgentID == "") ||
@@ -77,6 +77,15 @@ func (h Handler) ReportGamingHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if req.LatencyMs != nil {
 		http.Error(w, "invalid failed measurement", 400)
+		return
+	}
+	allowed, err := gamingTargetAllowed(os.Getenv("WRAPLINK_GAMING_PROBE_TARGETS"), req.Kind, ip.String(), req.Domain, req.AgentID)
+	if err != nil {
+		http.Error(w, "monitoring targets unavailable", 503)
+		return
+	}
+	if !allowed {
+		http.Error(w, "monitoring target not configured", 403)
 		return
 	}
 	ctx := r.Context()
