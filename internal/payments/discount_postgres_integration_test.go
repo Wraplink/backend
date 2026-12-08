@@ -25,6 +25,16 @@ func TestDiscountPostgresIntegration(t *testing.T) {
  for _,id := range []uuid.UUID{owner,other} {
  if _,err=tx.Exec(ctx,"INSERT INTO users(id,email,full_name,account_status,email_verified) VALUES($1,$2,'Discount test','active',true)",id,id.String()+"@example.invalid");err!=nil {t.Fatal(err)}
  }
+ checkConsent:=func(want bool){
+ t.Helper()
+ var got bool
+ if err:=discountMarketingConsent(ctx,tx,owner,&got);err!=nil||got!=want{t.Fatalf("marketing consent=%v want=%v err=%v",got,want,err)}
+ }
+ checkConsent(false)
+ if _,err=tx.Exec(ctx,"INSERT INTO legal_acceptances(user_id,terms_version,privacy_version,marketing_consent,ip_address) VALUES($1,'test','test',true,'127.0.0.1')",owner);err!=nil{t.Fatal(err)}
+ checkConsent(true)
+ if _,err=tx.Exec(ctx,"UPDATE legal_acceptances SET marketing_consent=false WHERE user_id=$1",owner);err!=nil{t.Fatal(err)}
+ checkConsent(false)
  for _,assigned := range []*uuid.UUID{nil,&owner} {
  id:=uuid.New()
  code:="TEST-"+id.String()
