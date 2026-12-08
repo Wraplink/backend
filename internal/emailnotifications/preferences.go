@@ -14,7 +14,7 @@ func(h AdminHandler) Preferences(w http.ResponseWriter,r *http.Request){
  for _,event:=range Catalog(){codes=append(codes,event.Code);categories=append(categories,event.Category);required=append(required,event.Required);defaults=append(defaults,event.DefaultEnabled)}
  rows,err:=h.Store.DB.Query(r.Context(),`SELECT c.code,c.category,c.required,
  COALESCE(p.enabled,c.category<>'promotion') OR c.required,
- c.required OR (COALESCE(g.enabled,false) AND COALESCE(s.enabled,c.default_enabled) AND COALESCE(p.enabled,c.category<>'promotion'))
+ c.required OR (COALESCE(g.enabled,false) AND COALESCE(s.enabled,c.default_enabled) AND COALESCE(p.enabled,c.category<>'promotion') AND (c.category<>'promotion' OR (EXISTS(SELECT 1 FROM legal_acceptances l WHERE l.user_id=$1 AND l.marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances l WHERE l.user_id=$1 AND NOT l.marketing_consent))))
  FROM unnest($2::text[],$3::text[],$4::boolean[],$5::boolean[]) WITH ORDINALITY AS c(code,category,required,default_enabled,ord)
  LEFT JOIN email_notification_preferences p ON p.user_id=$1 AND p.event_code=c.code
  LEFT JOIN email_notification_settings s ON s.event_code=c.code
