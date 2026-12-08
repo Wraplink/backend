@@ -83,7 +83,7 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  defer ticker.Stop()
  for{
  for _,scan:=range []struct{name string;run func(context.Context)error}{
- {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},{"known-devices",s.CleanupKnownDevices},
+ {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},{"known-devices",s.CleanupKnownDevices},{"unusual-usage",s.ScanUnusualUsage},
  }{
  if ctx.Err()!=nil{return ctx.Err()}
  if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
@@ -145,3 +145,26 @@ func(s Store) CleanupKnownDevices(ctx context.Context)error{
  OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id=d.user_id AND u.account_status<>'deleted')`)
  return err
 }
+
+ // ScanUnusualUsage compares complete UTC days using persisted accounting reports.
+ func(s Store) ScanUnusualUsage(ctx context.Context)error{
+ _,err:=s.DB.Exec(ctx,`WITH boundary AS (SELECT date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS today),
+ daily AS (SELECT r.user_id,(r.reported_at AT TIME ZONE 'UTC')::date AS day,
+ sum(r.upload_bytes::numeric+r.download_bytes::numeric) AS bytes
+ FROM traffic_usage_reports r CROSS JOIN boundary b
+ WHERE r.reported_at>=b.today-interval '192 hours' AND r.reported_at<b.today
+ GROUP BY r.user_id,day),
+ candidates AS (SELECT d.user_id,d.day,d.bytes,avg(h.bytes) AS baseline
+ FROM daily d JOIN daily h ON h.user_id=d.user_id AND h.day BETWEEN d.day-7 AND d.day-1
+ CROSS JOIN boundary b WHERE d.day=(b.today AT TIME ZONE 'UTC')::date-1
+ GROUP BY d.user_id,d.day,d.bytes HAVING count(*)=7)
+ INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
+ SELECT c.user_id,'BANDWIDTH_UNUSUAL_USAGE',c.day::text,jsonb_build_object('day',c.day,'bytes',c.bytes,'baseline',c.baseline)
+ FROM candidates c JOIN users u ON u.id=c.user_id
+ WHERE u.account_status='active' AND u.email_verified AND c.bytes>=5000000000 AND c.bytes>=5*c.baseline
+ AND COALESCE((SELECT enabled FROM email_notification_settings WHERE event_code='BANDWIDTH_UNUSUAL_USAGE'),false)
+ AND COALESCE((SELECT enabled FROM email_notification_global WHERE singleton),false)
+ AND COALESCE((SELECT enabled FROM email_notification_preferences WHERE user_id=c.user_id AND event_code='BANDWIDTH_UNUSUAL_USAGE'),true)
+ ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
+ return err
+ }
