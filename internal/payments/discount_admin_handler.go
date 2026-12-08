@@ -122,7 +122,7 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
  if err!=nil {writeJSONError(w,500,"database error");return}
  // Manual sends must respect consent even when the optional worker is disabled.
  var consent bool
- if err=h.service.repository.db.QueryRow(r.Context(),`SELECT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND NOT marketing_consent)`,recipientID).Scan(&consent);err!=nil{writeJSONError(w,500,"could not verify marketing consent");return}
+ if err=discountMarketingConsent(r.Context(),h.service.repository.db,recipientID,&consent);err!=nil{writeJSONError(w,500,"could not verify marketing consent");return}
  if !consent{writeJSONError(w,409,"recipient has not granted marketing consent");return}
  if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
  allowed,err:=(emailnotifications.Store{DB:h.service.repository.db}).Allowed(r.Context(),recipientID,"DISCOUNT_ASSIGNED")
@@ -167,4 +167,9 @@ func (h *Handler) AdminDiscountCustomers(w http.ResponseWriter,r *http.Request){
  items=append(items,map[string]any{"id":id,"email":email,"name":name,"emailVerified":verified})}
  if rows.Err()!=nil {writeJSONError(w,500,"database error");return}
  writeJSON(w,200,map[string]any{"users":items})
+}
+
+// Shared with integration tests to verify the production consent query.
+func discountMarketingConsent(ctx context.Context,db interface{QueryRow(context.Context,string,...any) pgx.Row},userID uuid.UUID,consent *bool)error{
+ return db.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances WHERE user_id=$1 AND NOT marketing_consent)`,userID).Scan(consent)
 }
