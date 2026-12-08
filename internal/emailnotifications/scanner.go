@@ -44,7 +44,7 @@ func(s Store) scanSubscription(ctx context.Context,id,user uuid.UUID)error{
  if err!=nil{return err}
  key:=id.String()+":"+end.UTC().Format(time.RFC3339Nano)
  payload:=map[string]any{"subscriptionId":id,"expiresAt":end,"usedBytes":used,"quotaBytes":quota}
- if source!="starter" && source!="market" && activationEligible && activated!=nil && status=="active" && end.After(now){
+ if source!="starter" && source!="market" && activationEligible && activated!=nil && status=="active" && end.After(now) && (unlimited || used<quota){
  if _,err=EnqueueTx(ctx,tx,user,"PLAN_ACTIVATED",id.String()+":"+activated.UTC().Format(time.RFC3339Nano),map[string]any{"subscriptionId":id,"activatedAt":activated});err!=nil{return err}
  }
  if end.After(now){
