@@ -306,4 +306,20 @@ func testActivationDelivery(t *testing.T,ctx context.Context,s Store){
  check("BANDWIDTH_80_PERCENT",false)
  exec("UPDATE user_subscriptions SET unlimited_bandwidth=true WHERE id=$1",p)
  check("BANDWIDTH_100_PERCENT",false)
+ exec("UPDATE user_subscriptions SET status='active',unlimited_bandwidth=false,used_bytes=950 WHERE id=$1",p)
+ var end time.Time
+ if err:=s.DB.QueryRow(ctx,"SELECT expires_at FROM user_subscriptions WHERE id=$1",p).Scan(&end);err!=nil{t.Fatal(err)}
+ key:=p.String()+":"+end.UTC().Format(time.RFC3339Nano)
+ exec("UPDATE email_notification_outbox SET status='failed' WHERE user_id=$1",u)
+ for _,pair:=range [][2]string{{"BANDWIDTH_80_PERCENT","BANDWIDTH_95_PERCENT"},{"PLAN_EXPIRES_3_DAYS","PLAN_EXPIRES_1_HOUR"}}{
+ check(pair[0],true)
+ exec("INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload,status) VALUES($1,$2,$3,$4,'pending')",u,pair[1],key+":other",payload)
+ check(pair[0],true)
+ exec("INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload,status) VALUES($1,$2,$3,$4,'pending')",u,pair[1],key,payload)
+ check(pair[0],false)
+ exec("UPDATE email_notification_outbox SET status='failed' WHERE user_id=$1 AND event_code=$2 AND dedupe_key=$3",u,pair[1],key)
+ check(pair[0],true)
+ exec("UPDATE email_notification_outbox SET status='sent' WHERE user_id=$1 AND event_code=$2 AND dedupe_key=$3",u,pair[1],key)
+ check(pair[0],false)
+ }
 }
