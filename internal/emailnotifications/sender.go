@@ -31,6 +31,7 @@ type subscriptionPayload struct{
 }
 
 func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
+ if job.Code=="USER_INACTIVE"||job.Code=="USER_NO_PLAN_PURCHASED"{return s.sendReengagement(ctx,job)}
  if job.Code=="NETWORK_SERVICE_INTERRUPTED"||job.Code=="NETWORK_SERVICE_RESTORED"{return s.sendAvailability(ctx,job)}
  if job.Code=="BANDWIDTH_UNUSUAL_USAGE"{return s.sendUnusualUsage(ctx,job)}
  if publicationCode(job.Code){return s.sendAdminMessage(ctx,job)}
