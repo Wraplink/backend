@@ -128,6 +128,7 @@ func TestNotificationOutboxIntegration(t *testing.T){
  testUnusualUsage(t,ctx,s,actor)
  testSNIAvailability(t,ctx,s)
  testActivationDelivery(t,ctx,s)
+ testReengagement(t,ctx,s,actor)
 }
 
 func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
