@@ -83,13 +83,16 @@ func(s Store) RunScanner(ctx context.Context,interval time.Duration)error{
  if interval<=0{interval=time.Minute}
  ticker:=time.NewTicker(interval)
  defer ticker.Stop()
- var nextUsageScan time.Time
+ var nextUsageScan, nextMarketingScan time.Time
  for{
  for _,scan:=range []struct{name string;run func(context.Context)error}{
  {"subscriptions",s.ScanSubscriptions},{"discounts",s.ScanDiscounts},{"disconnects",s.ScanDisconnects},{"wallet",s.ScanWalletBalance},{"payment-outcomes",s.ScanPaymentOutcomes},{"known-devices",s.CleanupKnownDevices},{"sni-availability",s.ScanSNIAvailability},
  }{
  if ctx.Err()!=nil{return ctx.Err()}
  if err:=scan.run(ctx);err!=nil{slog.Warn("email notification scan failed","scanner",scan.name,"error",err)}
+ }
+ if !time.Now().Before(nextMarketingScan){
+ if err:=s.ScanReengagement(ctx);err!=nil{slog.Warn("email notification scan failed","scanner","reengagement","error",err);nextMarketingScan=time.Now().Add(5*time.Minute)}else{nextMarketingScan=time.Now().Add(time.Hour)}
  }
  if !time.Now().Before(nextUsageScan){
  if err:=s.ScanUnusualUsage(ctx);err!=nil{slog.Warn("email notification scan failed","scanner","unusual-usage","error",err);nextUsageScan=time.Now().Add(5*time.Minute)}else{nextUsageScan=time.Now().Add(time.Hour)}

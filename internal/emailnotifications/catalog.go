@@ -71,6 +71,8 @@ var catalog = []Event{
 	{"DISCOUNT_EXPIRED", "promotion", false, false},
 	{"PROMOTION_AVAILABLE", "promotion", false, false},
 	{"SPECIAL_OFFER", "promotion", false, false},
+	{"USER_INACTIVE", "promotion", false, false},
+	{"USER_NO_PLAN_PURCHASED", "promotion", false, false},
 	{"SUPPORT_TICKET_CREATED", "support", true, false},
 	{"SUPPORT_TICKET_REPLIED", "support", true, false},
 	{"SUPPORT_TICKET_RESOLVED", "support", true, false},

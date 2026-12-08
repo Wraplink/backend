@@ -89,6 +89,8 @@ func(h AdminHandler) Deliveries(w http.ResponseWriter,r *http.Request){
 func(h AdminHandler) Routes(r chi.Router){
  r.Get("/events",h.Events)
  r.Patch("/events/{code}",h.SetEvent)
+ r.Get("/marketing-settings",h.MarketingSettings)
+ r.Put("/marketing-settings",h.SetMarketingSettings)
  r.Get("/settings",h.Settings)
  r.Put("/settings",h.SetSettings)
  r.Get("/statistics",h.Statistics)
