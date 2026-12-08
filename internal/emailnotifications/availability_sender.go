@@ -23,10 +23,10 @@ func(s SubscriptionSender) sendAvailability(ctx context.Context,job Job)error{
  if (interrupted&&(healthy||!matching))||(!interrupted&&!healthy){return permanentFailure{errors.New("incident notification no longer current")}}
  subject:="WrapLink network connectivity restored"
  body:="Connectivity to at least one SNI edge agent has returned. This does not guarantee end-to-end connectivity. Please retry your connection."
- if interrupted{subject="WrapLink network connectivity interruption";body="All registered SNI edge agents have stopped reporting healthy heartbeats. Your smart routing service may be affected."}
+ if interrupted{subject="WrapLink network connectivity interruption";body="All registered SNI edge agents have stopped reporting healthy heartbeats. Your WrapLink connection may be affected."}
  if strings.HasPrefix(strings.ToLower(locale),"fa"){
  subject="بازگشت ارتباط شبکه ورپ‌لینک";body="ارتباط با حداقل یک عامل شبکه SNI برقرار شده است. لطفاً اتصال خود را دوباره بررسی کنید."
- if interrupted{subject="اختلال ارتباط شبکه ورپ‌لینک";body="هیچ‌یک از عامل‌های ثبت‌شده SNI گزارش سلامت اخیر ندارند. ممکن است سرویس مسیریابی هوشمند شما تحت تأثیر قرار گرفته باشد."}
+ if interrupted{subject="اختلال ارتباط شبکه ورپ‌لینک";body="هیچ‌یک از عامل‌های ثبت‌شده SNI گزارش سلامت اخیر ندارند. ممکن است اتصال شما به ورپ‌لینک دچار اختلال شده باشد."}
  }
  return s.Transport.SendNotification(ctx,recipient,subject,body+"\n\n"+s.FrontendURL)
 }
