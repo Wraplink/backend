@@ -236,4 +236,12 @@ func testSNIAvailability(t *testing.T,ctx context.Context,s Store){
  scan();count(down,2)
  exec("UPDATE network_agent_health SET last_seen_at=now() WHERE id='a'")
  scan();count(up,1)
+ // Simulate SMTP acceptance recorded after the recovery transaction.
+ exec("UPDATE email_notification_outbox SET status='sent',sent_at=now() WHERE event_code=$1 AND status='pending'",down)
+ scan();count(up,2)
+ scan();count(up,2)
+ // Each recovery must refer to an interruption actually marked sent.
+ var unmatched int
+ if err:=s.DB.QueryRow(ctx,`SELECT count(*) FROM email_notification_outbox r WHERE r.event_code=$1 AND NOT EXISTS
+ (SELECT 1 FROM email_notification_outbox d WHERE d.event_code=$2 AND d.user_id=r.user_id AND d.dedupe_key=r.dedupe_key AND d.status='sent')`,up,down).Scan(&unmatched);err!=nil||unmatched!=0{t.Fatalf("unmatched recovery count=%d err=%v",unmatched,err)}
 }
