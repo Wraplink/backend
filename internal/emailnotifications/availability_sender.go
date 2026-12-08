@@ -20,7 +20,7 @@ func(s SubscriptionSender) sendAvailability(ctx context.Context,job Job)error{
  if errors.Is(err,pgx.ErrNoRows){return permanentFailure{err}}
  if err!=nil{return err}
  interrupted:=job.Code=="NETWORK_SERVICE_INTERRUPTED"
- if (interrupted&&(healthy||!matching))||(!interrupted&&!healthy){return permanentFailure{errors.New("incident notification no longer current")}}
+ if (interrupted&&(healthy||!matching))||(!interrupted&&!healthy){return SuppressedError{errors.New("incident notification no longer current")}}
  subject:="WrapLink network connectivity restored"
  body:="Connectivity to at least one SNI edge agent has returned. This does not guarantee end-to-end connectivity. Please retry your connection."
  if interrupted{subject="WrapLink network connectivity interruption";body="All registered SNI edge agents have stopped reporting healthy heartbeats. Your WrapLink connection may be affected."}
