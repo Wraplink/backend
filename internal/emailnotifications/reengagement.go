@@ -25,7 +25,12 @@ const reengagementCandidates = `
  `
 
 func(s Store) ScanReengagement(ctx context.Context) error {
- _,err:=s.DB.Exec(ctx,`WITH candidates AS (`+reengagementCandidates+`),
+ tx,err:=s.DB.Begin(ctx)
+ if err!=nil{return err}
+ defer tx.Rollback(ctx)
+ // Serialize scans across backend replicas before taking the candidate snapshot.
+ if _,err=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(781204631)");err!=nil{return err}
+ _,err=tx.Exec(ctx,`WITH candidates AS (`+reengagementCandidates+`),
  eligible AS (
  SELECT DISTINCT ON (c.user_id) c.* FROM candidates c
  WHERE NOT EXISTS (SELECT 1 FROM email_notification_outbox o WHERE o.user_id=c.user_id AND o.event_code=c.code AND o.dedupe_key=c.dedupe_key)
@@ -37,7 +42,8 @@ func(s Store) ScanReengagement(ctx context.Context) error {
  INSERT INTO email_notification_outbox(user_id,event_code,dedupe_key,payload)
  SELECT user_id,code,dedupe_key,jsonb_build_object('period',dedupe_key) FROM eligible
  ON CONFLICT(user_id,event_code,dedupe_key) DO NOTHING`)
- return err
+ if err!=nil{return err}
+ return tx.Commit(ctx)
 }
 
 func(s SubscriptionSender) sendReengagement(ctx context.Context,job Job) error {
