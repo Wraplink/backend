@@ -280,7 +280,7 @@ func (r *Repository) Current(
 				ELSE 'inactive'
 			END,
 			s.plan_code,
-			COALESCE(m.mode, 'smart'),
+			COALESCE(m.mode, 'gaming'),
 			s.data_limit_bytes,
             s.unlimited_bandwidth,
 			s.used_bytes,
@@ -377,11 +377,11 @@ func (r *Repository) deactivateOnce(ctx context.Context, userID uuid.UUID) error
 	return nil
 }
 
-// GetMode returns the saved user preference, defaulting to smart for new users.
+// GetMode returns the saved user preference, defaulting to gaming for new users.
 func (r *Repository) GetMode(ctx context.Context, userID uuid.UUID) (ConnectionMode, error) {
 	var mode ConnectionMode
 	err := r.db.QueryRow(ctx,
-		`SELECT COALESCE((SELECT mode FROM user_connection_modes WHERE user_id = $1), 'smart')`,
+		`SELECT COALESCE((SELECT mode FROM user_connection_modes WHERE user_id = $1), 'gaming')`,
 		userID,
 	).Scan(&mode)
 	if err != nil {
@@ -419,7 +419,7 @@ func (r *Repository) Snapshot(
 			e.subscription_id,
 			host(e.client_ip),
 			s.plan_code,
-			COALESCE(m.mode, 'smart'),
+			COALESCE(m.mode, 'gaming'),
 			s.data_limit_bytes,
             s.unlimited_bandwidth,
 			s.used_bytes,

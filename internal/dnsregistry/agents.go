@@ -4,14 +4,31 @@ import (
  "crypto/subtle"
  "encoding/json"
  "net/http"
+ "net/netip"
  "strings"
  "time"
 )
+
+type AgentDiagnostics struct {
+ AdvertisedIPs []string `json:"advertised_ips,omitempty"`
+ SNIEnabled bool `json:"sni_enabled"`
+ GamingDynamicEnabled bool `json:"gaming_dynamic_enabled"`
+}
+
+func (d AgentDiagnostics) valid() bool {
+ if len(d.AdvertisedIPs)>256 || (d.GamingDynamicEnabled && !d.SNIEnabled) {return false}
+ for _, value:=range d.AdvertisedIPs {
+  ip,err:=netip.ParseAddr(value)
+  if err!=nil || ip.Zone()!="" || !ip.IsGlobalUnicast() {return false}
+ }
+ return true
+}
 
 // AgentRegistration is the authenticated Backend heartbeat and registration contract.
 type AgentRegistration struct {
  ID string `json:"agent_id"`
  Region string `json:"region"`
+ Diagnostics AgentDiagnostics `json:"diagnostics"`
  Capacity struct { SNI int `json:"sni"`; Route int `json:"route"` } `json:"capacity"`
 }
 func (h *Handler) agentAuthorized(w http.ResponseWriter, r *http.Request) bool {
@@ -30,13 +47,13 @@ func (h *Handler) RegisterAgent(w http.ResponseWriter, r *http.Request) {
  decoder.DisallowUnknownFields()
  if err:=decoder.Decode(&req);err!=nil {writeJSONError(w,400,"invalid request");return}
  req.ID=strings.TrimSpace(req.ID)
- if req.ID=="" || len(req.ID)>128 || req.Capacity.SNI<0 || req.Capacity.Route<0 || req.Capacity.SNI+req.Capacity.Route==0 {
+ if req.ID=="" || len(req.ID)>128 || req.Capacity.SNI<0 || req.Capacity.Route<0 || req.Capacity.SNI+req.Capacity.Route==0 || !req.Diagnostics.valid() || (req.Diagnostics.GamingDynamicEnabled && req.Capacity.SNI==0) {
   writeJSONError(w,400,"invalid agent identity or capacity");return
  }
- _,err:=h.db.Exec(r.Context(),`INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,revision)
- VALUES ($1,$2,$3,$4,'online',now(),now(),nextval('network_agent_health_revision_seq'))
+ _,err:=h.db.Exec(r.Context(),`INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,revision,diagnostics)
+ VALUES ($1,$2,$3,$4,'online',now(),now(),nextval('network_agent_health_revision_seq'),$5)
  ON CONFLICT (id) DO UPDATE SET region=EXCLUDED.region,sni_capacity=EXCLUDED.sni_capacity,route_capacity=EXCLUDED.route_capacity,
- status='online',last_seen_at=now(),revision=nextval('network_agent_health_revision_seq')`,req.ID,req.Region,req.Capacity.SNI,req.Capacity.Route)
+ status='online',last_seen_at=now(),diagnostics=EXCLUDED.diagnostics,revision=nextval('network_agent_health_revision_seq')`,req.ID,req.Region,req.Capacity.SNI,req.Capacity.Route,req.Diagnostics)
  if err!=nil {writeJSONError(w,500,"agent registration failed");return}
  writeJSON(w,200,map[string]any{"ok":true})
 }
@@ -61,7 +78,7 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter,r *http.Request) {
  var revision int64
  err:=h.db.QueryRow(r.Context(),`SELECT last_value FROM network_agent_health_revision_seq`).Scan(&revision)
  if err!=nil {writeJSONError(w,500,"snapshot unavailable");return}
- rows,err:=h.db.Query(r.Context(),`SELECT id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at
+ rows,err:=h.db.Query(r.Context(),`SELECT id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,diagnostics
  FROM network_agent_health WHERE id>$1 ORDER BY id LIMIT 501`,cursor)
  if err!=nil {writeJSONError(w,500,"snapshot unavailable");return}
  defer rows.Close()
@@ -69,6 +86,7 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter,r *http.Request) {
   ID string `json:"id"`
   Region string `json:"region"`
   Capacity struct { SNI int `json:"sni"`; Route int `json:"route"` } `json:"capacity"`
+  Diagnostics AgentDiagnostics `json:"diagnostics"`
   Status string `json:"status"`
   RegisteredAt time.Time `json:"registered_at"`
   LastSeenAt time.Time `json:"last_seen_at"`
@@ -77,7 +95,7 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter,r *http.Request) {
  next:=""
  for rows.Next() {
   var a agent
-  if err:=rows.Scan(&a.ID,&a.Region,&a.Capacity.SNI,&a.Capacity.Route,&a.Status,&a.RegisteredAt,&a.LastSeenAt);err!=nil {
+  if err:=rows.Scan(&a.ID,&a.Region,&a.Capacity.SNI,&a.Capacity.Route,&a.Status,&a.RegisteredAt,&a.LastSeenAt,&a.Diagnostics);err!=nil {
    writeJSONError(w,500,"snapshot unavailable");return
   }
   if len(agents)==500 {next=agents[499].ID;break}
