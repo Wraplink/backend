@@ -1,5 +1,5 @@
 CREATE TABLE network_gaming_probe_health (
-    kind text NOT NULL CHECK (kind IN ('dns', 'sni')),
+    kind text NOT NULL CHECK (kind IN ('gaming_dns', 'developer_dns', 'origin_dns', 'sni')),
     target_ip inet NOT NULL,
     domain text NOT NULL CHECK (length(domain) BETWEEN 1 AND 253),
     agent_id text NOT NULL DEFAULT '',
@@ -11,7 +11,7 @@ CREATE TABLE network_gaming_probe_health (
     last_success_at timestamptz,
     failure_reason text NOT NULL DEFAULT '' CHECK (length(failure_reason) <= 512),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    CHECK ((kind = 'dns' AND agent_id = '') OR (kind = 'sni' AND agent_id <> '')),
+    CHECK ((kind IN ('gaming_dns', 'developer_dns') AND agent_id = '') OR (kind IN ('origin_dns', 'sni') AND agent_id <> '')),
     PRIMARY KEY (kind, target_ip, domain, agent_id)
 );
-CREATE INDEX network_gaming_probe_health_agent_idx ON network_gaming_probe_health(agent_id) WHERE kind = 'sni';
+CREATE INDEX network_gaming_probe_health_agent_idx ON network_gaming_probe_health(agent_id) WHERE kind IN ('origin_dns', 'sni');
