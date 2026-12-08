@@ -295,4 +295,15 @@ func testActivationDelivery(t *testing.T,ctx context.Context,s Store){
  check("PLAN_ACTIVATED",false)
  exec("UPDATE users SET account_status='deleted' WHERE id=$1",u)
  check("FREE_PLAN_ACTIVATED",false)
+ exec("UPDATE users SET account_status='active' WHERE id=$1",u)
+ exec("CREATE TABLE free_plan_claims(subscription_id uuid,user_id uuid,source text)")
+ exec("UPDATE user_subscriptions SET status='expired',unlimited_bandwidth=false,used_bytes=1000 WHERE id=$1",p)
+ for i:=0;i<2;i++{if err:=s.scanSubscription(ctx,p,u);err!=nil{t.Fatal(err)}}
+ var n int
+ if err:=s.DB.QueryRow(ctx,"SELECT count(*) FROM email_notification_outbox WHERE user_id=$1 AND event_code='BANDWIDTH_100_PERCENT'",u).Scan(&n);err!=nil||n!=1{t.Fatalf("exhaustion count=%d err=%v",n,err)}
+ if err:=s.DB.QueryRow(ctx,"SELECT payload FROM email_notification_outbox WHERE user_id=$1 AND event_code='BANDWIDTH_100_PERCENT'",u).Scan(&payload);err!=nil{t.Fatal(err)}
+ check("BANDWIDTH_100_PERCENT",true)
+ check("BANDWIDTH_80_PERCENT",false)
+ exec("UPDATE user_subscriptions SET unlimited_bandwidth=true WHERE id=$1",p)
+ check("BANDWIDTH_100_PERCENT",false)
 }
