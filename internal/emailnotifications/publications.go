@@ -46,7 +46,7 @@ func(h AdminHandler) CreatePublication(w http.ResponseWriter,r *http.Request){
  event,_:=Lookup(b.Code)
  tag,err:=tx.Exec(ctx,`INSERT INTO email_notification_publication_recipients(publication_id,user_id)
  SELECT $1,id FROM users WHERE account_status='active' AND email_verified
- AND ($2='all' OR id=ANY($3::uuid[])) ORDER BY id LIMIT 10001`,id,b.Audience,b.UserIDs)
+ AND ($2='all' OR id=ANY($3::uuid[])) AND (NOT $4::boolean OR (EXISTS(SELECT 1 FROM legal_acceptances l WHERE l.user_id=users.id AND l.marketing_consent) AND NOT EXISTS(SELECT 1 FROM legal_acceptances l WHERE l.user_id=users.id AND NOT l.marketing_consent) AND EXISTS(SELECT 1 FROM email_notification_preferences p WHERE p.user_id=users.id AND p.event_code=$5 AND p.enabled))) ORDER BY id LIMIT 10001`,id,b.Audience,b.UserIDs,event.Category=="promotion",b.Code)
  if err!=nil{fail(w,500,"could not snapshot recipients");return}
  count:=tag.RowsAffected()
  if count>10000{fail(w,409,"audience exceeds 10000 recipients");return}
