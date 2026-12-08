@@ -59,4 +59,20 @@ func TestBootstrapAdminPostgresIntegration(t *testing.T) {
  var elevated bool
  if err:=db.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1)",ordinaryID).Scan(&elevated);err!=nil {t.Fatal(err)}
  if elevated {t.Fatal("ordinary account was unexpectedly granted administrator privileges")}
+ // Exercise the real migrated permission and audit constraints atomically.
+ tx,err:=db.Begin(ctx);if err!=nil{t.Fatal(err)}
+ defer tx.Rollback(ctx)
+ for _,enabled:=range []bool{true,false}{
+ if enabled{
+ _,err=tx.Exec(ctx,"INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'email_notifications')",ordinaryID)
+ }else{
+ _,err=tx.Exec(ctx,"DELETE FROM admin_section_permissions WHERE user_id=$1 AND permission='email_notifications'",ordinaryID)
+ }
+ if err!=nil{t.Fatal(err)}
+ if _,err=tx.Exec(ctx,"INSERT INTO admin_permission_events(actor_id,target_id,permission,enabled) VALUES($1,$2,'email_notifications',$3)",id,ordinaryID,enabled);err!=nil{t.Fatal(err)}
+ var granted bool
+ if err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1 AND permission='email_notifications')",ordinaryID).Scan(&granted);err!=nil||granted!=enabled{t.Fatalf("permission grant=%v expected=%v err=%v",granted,enabled,err)}
+ }
+ var auditCount int
+ if err=tx.QueryRow(ctx,"SELECT count(*) FROM admin_permission_events WHERE actor_id=$1 AND target_id=$2 AND permission='email_notifications'",id,ordinaryID).Scan(&auditCount);err!=nil||auditCount!=2{t.Fatalf("permission audit count=%d err=%v",auditCount,err)}
 }
