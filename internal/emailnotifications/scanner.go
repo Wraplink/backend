@@ -47,7 +47,9 @@ func(s Store) scanSubscription(ctx context.Context,id,user uuid.UUID)error{
  if source!="starter" && source!="market" && activationEligible && activated!=nil && status=="active" && end.After(now) && (unlimited || used<quota){
  if _,err=EnqueueTx(ctx,tx,user,"PLAN_ACTIVATED",id.String()+":"+activated.UTC().Format(time.RFC3339Nano),map[string]any{"subscriptionId":id,"activatedAt":activated});err!=nil{return err}
  }
- if end.After(now){
+ if status=="expired" && !unlimited && quota>0 && used>=quota{
+ if err=selectAndEnqueue(ctx,tx,user,[]Trigger{{Code:"BANDWIDTH_100_PERCENT",Key:key}},payload);err!=nil{return err}
+ }else if status=="active" && end.After(now){
  if err=selectAndEnqueue(ctx,tx,user,BandwidthTriggers(key,0,used,quota,unlimited),payload);err!=nil{return err}
  if err=selectAndEnqueue(ctx,tx,user,LowRemainingTrigger(key,used,quota,unlimited),payload);err!=nil{return err}
  }
