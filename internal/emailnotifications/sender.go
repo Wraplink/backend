@@ -54,7 +54,7 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  err:=s.Store.DB.QueryRow(ctx,`SELECT u.email,COALESCE(to_jsonb(u)->>'locale','fa'),u.email_verified,
  p.plan_name,p.status,p.expires_at,p.used_bytes,p.data_limit_bytes,p.unlimited_bandwidth
  FROM users u JOIN user_subscriptions p ON p.user_id=u.id
- WHERE u.id=$1 AND p.id=$2 AND p.expires_at IS NOT NULL`,job.UserID,payload.SubscriptionID).
+ WHERE u.id=$1 AND p.id=$2 AND p.expires_at IS NOT NULL AND u.account_status='active'`,job.UserID,payload.SubscriptionID).
  Scan(&recipient,&locale,&verified,&plan,&status,&end,&used,&quota,&unlimited)
  if errors.Is(err,pgx.ErrNoRows){return SuppressedError{errors.New("subscription or recipient no longer exists")}}
  if err!=nil{return err}
@@ -62,6 +62,8 @@ func(s SubscriptionSender)Send(ctx context.Context,job Job)error{
  now:=time.Now()
  if job.Code=="PLAN_EXPIRED"||job.Code=="STARTER_PLAN_EXPIRED" {
  if end.After(now){return SuppressedError{errors.New("plan not expired")}}
+ }else if job.Code=="BANDWIDTH_100_PERCENT"{
+ if unlimited||quota<=0||used<quota{return SuppressedError{errors.New("bandwidth exhaustion no longer applicable")}}
  }else if !end.After(now)||status!="active"{return SuppressedError{errors.New("reminder no longer applicable")}}
  code:=job.Code
  if code=="STARTER_PLAN_EXPIRED"{code="PLAN_EXPIRED"}
