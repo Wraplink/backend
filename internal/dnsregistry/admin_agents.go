@@ -11,7 +11,8 @@ import (
 func (h *Handler) AdminAgents(w http.ResponseWriter, r *http.Request) {
  if h.db == nil { http.Error(w,"database unavailable",http.StatusServiceUnavailable);return }
  rows,err:=h.db.Query(r.Context(),`SELECT h.id,h.region,h.status,h.sni_capacity,h.route_capacity,h.registered_at,h.last_seen_at,
- EXISTS (SELECT 1 FROM network_route_agent_ips ip WHERE ip.agent_id=h.id AND ip.enabled=true)
+ EXISTS (SELECT 1 FROM network_route_agent_ips ip WHERE ip.agent_id=h.id AND ip.enabled=true),
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('targetIp',host(ip.public_ip),'protocol',p.protocol,'status',CASE WHEN f.last_checked_at >= now()-interval '120 seconds' THEN f.status ELSE 'unverified' END,'lastCheckedAt',f.last_checked_at,'lastSuccessAt',f.last_success_at,'latencyMs',CASE WHEN f.last_checked_at >= now()-interval '120 seconds' THEN f.latency_ms ELSE NULL END) ORDER BY ip.public_ip,p.protocol) FROM network_route_agent_ips ip CROSS JOIN (VALUES ('tcp'),('udp')) p(protocol) LEFT JOIN network_agent_forwarding_health f ON f.agent_ip_id=ip.id AND f.agent_id=ip.agent_id AND f.protocol=p.protocol WHERE ip.agent_id=h.id AND ip.enabled=true),'[]'::jsonb)
  FROM network_agent_health h ORDER BY h.id LIMIT 5001`)
  if err!=nil {http.Error(w,"agent health unavailable",http.StatusInternalServerError);return}
  defer rows.Close()
@@ -26,11 +27,12 @@ func (h *Handler) AdminAgents(w http.ResponseWriter, r *http.Request) {
   Online bool `json:"online"`
   RouteInventoryAvailable bool `json:"routeInventoryAvailable"`
   FullRouteStatus string `json:"fullRouteStatus"`
+  ForwardingHealth json.RawMessage `json:"forwardingHealth"`
  }
  agents:=make([]agent,0)
  for rows.Next() {
   var a agent
-  if err:=rows.Scan(&a.ID,&a.Region,&a.Status,&a.SNICapacity,&a.RouteCapacity,&a.RegisteredAt,&a.LastSeenAt,&a.RouteInventoryAvailable);err!=nil {http.Error(w,"agent health unavailable",500);return}
+  if err:=rows.Scan(&a.ID,&a.Region,&a.Status,&a.SNICapacity,&a.RouteCapacity,&a.RegisteredAt,&a.LastSeenAt,&a.RouteInventoryAvailable,&a.ForwardingHealth);err!=nil {http.Error(w,"agent health unavailable",500);return}
   a.Online=h.offlineAfter>0 && a.Status=="online" && time.Since(a.LastSeenAt)<h.offlineAfter
   switch {
   case !a.Online: a.FullRouteStatus="offline"
