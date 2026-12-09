@@ -193,7 +193,7 @@ func (h *Handler) SetMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !request.Mode.Valid() {
-		writeJSONError(w, http.StatusBadRequest, "mode must be gaming or developer")
+		writeJSONError(w, http.StatusBadRequest, "mode must be gaming, developer or proxy")
 		return
 	}
 	if err := h.service.SetMode(r.Context(), userID, request.Mode); err != nil {
