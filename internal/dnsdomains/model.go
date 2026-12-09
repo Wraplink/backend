@@ -24,6 +24,7 @@ type DomainInput struct {
  OverrideIP *string `json:"overrideIp"`
  FallbackMode string `json:"fallbackMode"`
  Priority int `json:"priority"`
+ ConnectionModes []string `json:"connection_modes"`
 }
 func (d DomainInput) Validate() map[string]string {
  errors := map[string]string{}
@@ -37,6 +38,7 @@ func (d DomainInput) Validate() map[string]string {
  switch d.Mode {case SNIHijack,FullRoute,Direct,Block: default: errors["mode"]="unsupported resolution mode"}
  if d.OverrideIP!=nil && net.ParseIP(*d.OverrideIP)==nil {errors["overrideIp"]="invalid IP address"}
  if d.FallbackMode!="" && d.FallbackMode!="DIRECT" && d.FallbackMode!="REFUSE" {errors["fallbackMode"]="unsupported fallback"}
+ for _,mode:=range d.ConnectionModes {if mode!="gaming"&&mode!="developer"&&mode!="proxy"{errors["connection_modes"]="unsupported connection mode"}}
  if d.Priority<0 {errors["priority"]="must not be negative"}
  return errors
 }
@@ -49,6 +51,7 @@ func DecodeInput(r *http.Request) (DomainInput,map[string]string,error) {
  var extra any
  if err=decoder.Decode(&extra);err!=io.EOF {return input,nil,errors.New("unexpected trailing JSON content")}
  input.Domain=strings.TrimSuffix(strings.ToLower(strings.TrimSpace(input.Domain)),".")
+ if input.ConnectionModes==nil {input.ConnectionModes=[]string{}}
  if input.FallbackMode=="" {input.FallbackMode="DIRECT"}
  return input,input.Validate(),nil
 }
