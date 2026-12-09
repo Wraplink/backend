@@ -62,7 +62,7 @@ func validPolicy(p DomainPolicy) bool {
 const policyConnectionModeFilter = `(
  $3='' OR
  ($3='all' AND cardinality(p.connection_modes)=0) OR
- ($3 IN ('gaming','developer') AND $3=ANY(p.connection_modes))
+ ($3 IN ('gaming','developer','proxy') AND $3=ANY(p.connection_modes))
 )`
 
 func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bool) {
