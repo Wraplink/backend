@@ -13,12 +13,12 @@ const MaxReservationBytes int64 = 4 * 1024 * 1024
 type Reservation struct {
  ID uuid.UUID
  SubscriptionID uuid.UUID
+ Unlimited bool
  Bytes int64
  ExpiresAt time.Time
 }
 
-// Reserve charges a bounded allowance before forwarding. An abandoned allowance
-// remains charged; only an authenticated final settlement can refund unused bytes.
+// Reserve tracks outstanding limited-plan allowances separately from actual usage.
 func(s Store) Reserve(ctx context.Context,node string,credential uuid.UUID,requested int64)(Reservation,error){
  var out Reservation
  if node==""||credential==uuid.Nil||requested<=0||requested>MaxReservationBytes{return out,errors.New("invalid reservation")}
@@ -32,12 +32,17 @@ func(s Store) Reserve(ctx context.Context,node string,credential uuid.UUID,reque
  AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
  ORDER BY sub.starts_at DESC LIMIT 1 FOR UPDATE OF sub`,credential).Scan(&out.SubscriptionID,&unlimited,&remaining,&out.ExpiresAt)
  if err!=nil{return Reservation{},err}
+ out.Unlimited=unlimited
+ if !unlimited {
+  var held int64
+  if err=tx.QueryRow(ctx,"SELECT COALESCE(SUM(reserved_bytes),0)::bigint FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL AND NOT unlimited",out.SubscriptionID).Scan(&held);err!=nil{return Reservation{},err}
+  remaining-=held
+ }
  out.Bytes=requested
  if !unlimited&&remaining<out.Bytes{out.Bytes=remaining}
  if out.Bytes<=0{return Reservation{},errors.New("quota exhausted")}
  out.ID,err=uuid.NewRandom();if err!=nil{return Reservation{},err}
- if _,err=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes+$2 WHERE id=$1",out.SubscriptionID,out.Bytes);err!=nil{return Reservation{},err}
- if _,err=tx.Exec(ctx,`INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,out.ID,node,credential,out.SubscriptionID,out.Bytes,out.ExpiresAt);err!=nil{return Reservation{},err}
+ if _,err=tx.Exec(ctx,`INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at,unlimited) VALUES($1,$2,$3,$4,$5,$6,$7)`,out.ID,node,credential,out.SubscriptionID,out.Bytes,out.ExpiresAt,out.Unlimited);err!=nil{return Reservation{},err}
  if err=tx.Commit(ctx);err!=nil{return Reservation{},err}
  return out,nil
 }
@@ -54,8 +59,7 @@ func(s Store) Settle(ctx context.Context,node string,id uuid.UUID,upload,downloa
  if err!=nil{return err}
  if upload>reserved||download>reserved-upload{return errors.New("allowance exceeded")}
  if settled{if oldUp==upload&&oldDown==download{return nil};return errors.New("conflicting settlement")}
- refund:=reserved-upload-download
- tag,err:=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes-$2 WHERE id=$1 AND used_bytes >= $2",sub,refund);if err!=nil{return err};if tag.RowsAffected()!=1{return errors.New("subscription refund failed")}
+ tag,err:=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes+$2 WHERE id=$1",sub,upload+download);if err!=nil{return err};if tag.RowsAffected()!=1{return errors.New("subscription accounting failed")}
  if _,err=tx.Exec(ctx,"UPDATE proxy_usage_reservations SET upload_bytes=$2,download_bytes=$3,settled_at=now() WHERE id=$1",id,upload,download);err!=nil{return err}
  return tx.Commit(ctx)
 }
