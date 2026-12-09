@@ -55,7 +55,7 @@ func(s Store) Settle(ctx context.Context,node string,id uuid.UUID,upload,downloa
  if upload>reserved||download>reserved-upload{return errors.New("allowance exceeded")}
  if settled{if oldUp==upload&&oldDown==download{return nil};return errors.New("conflicting settlement")}
  refund:=reserved-upload-download
- if _,err=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes-$2 WHERE id=$1 AND used_bytes >= $2",sub,refund);err!=nil{return err}
+ tag,err:=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes-$2 WHERE id=$1 AND used_bytes >= $2",sub,refund);if err!=nil{return err};if tag.RowsAffected()!=1{return errors.New("subscription refund failed")}
  if _,err=tx.Exec(ctx,"UPDATE proxy_usage_reservations SET upload_bytes=$2,download_bytes=$3,settled_at=now() WHERE id=$1",id,upload,download);err!=nil{return err}
  return tx.Commit(ctx)
 }
