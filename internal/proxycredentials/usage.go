@@ -1,0 +1,61 @@
+package proxycredentials
+
+import (
+ "context"
+ "errors"
+ "time"
+
+ "github.com/google/uuid"
+)
+
+const MaxReservationBytes int64 = 4 * 1024 * 1024
+
+type Reservation struct {
+ ID uuid.UUID
+ SubscriptionID uuid.UUID
+ Bytes int64
+ ExpiresAt time.Time
+}
+
+// Reserve charges a bounded allowance before forwarding. An abandoned allowance
+// remains charged; only an authenticated final settlement can refund unused bytes.
+func(s Store) Reserve(ctx context.Context,node string,credential uuid.UUID,requested int64)(Reservation,error){
+ var out Reservation
+ if node==""||credential==uuid.Nil||requested<=0||requested>MaxReservationBytes{return out,errors.New("invalid reservation")}
+ tx,err:=s.DB.Begin(ctx);if err!=nil{return out,err};defer tx.Rollback(ctx)
+ var remaining int64
+ var unlimited bool
+ err=tx.QueryRow(ctx,`SELECT sub.id,sub.unlimited_bandwidth,GREATEST(sub.data_limit_bytes-sub.used_bytes,0),LEAST(sub.expires_at,now()+interval '60 seconds')
+ FROM proxy_credentials c JOIN users u ON u.id=c.user_id JOIN user_subscriptions sub ON sub.user_id=u.id
+ WHERE c.id=$1 AND c.revoked_at IS NULL AND u.account_status='active'
+ AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
+ AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
+ ORDER BY sub.starts_at DESC LIMIT 1 FOR UPDATE OF sub`,credential).Scan(&out.SubscriptionID,&unlimited,&remaining,&out.ExpiresAt)
+ if err!=nil{return Reservation{},err}
+ out.Bytes=requested
+ if !unlimited&&remaining<out.Bytes{out.Bytes=remaining}
+ if out.Bytes<=0{return Reservation{},errors.New("quota exhausted")}
+ out.ID,err=uuid.NewRandom();if err!=nil{return Reservation{},err}
+ if _,err=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes+$2 WHERE id=$1",out.SubscriptionID,out.Bytes);err!=nil{return Reservation{},err}
+ if _,err=tx.Exec(ctx,`INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,out.ID,node,credential,out.SubscriptionID,out.Bytes,out.ExpiresAt);err!=nil{return Reservation{},err}
+ if err=tx.Commit(ctx);err!=nil{return Reservation{},err}
+ return out,nil
+}
+
+// Settle is final and idempotent for identical counters. It remains available
+// after credential revocation so completed usage can be reconciled.
+func(s Store) Settle(ctx context.Context,node string,id uuid.UUID,upload,download int64)error{
+ if node==""||id==uuid.Nil||upload<0||download<0{return errors.New("invalid settlement")}
+ tx,err:=s.DB.Begin(ctx);if err!=nil{return err};defer tx.Rollback(ctx)
+ var sub uuid.UUID
+ var reserved,oldUp,oldDown int64
+ var settled bool
+ err=tx.QueryRow(ctx,`SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`,id,node).Scan(&sub,&reserved,&oldUp,&oldDown,&settled)
+ if err!=nil{return err}
+ if upload>reserved||download>reserved-upload{return errors.New("allowance exceeded")}
+ if settled{if oldUp==upload&&oldDown==download{return nil};return errors.New("conflicting settlement")}
+ refund:=reserved-upload-download
+ if _,err=tx.Exec(ctx,"UPDATE user_subscriptions SET used_bytes=used_bytes-$2 WHERE id=$1 AND used_bytes >= $2",sub,refund);err!=nil{return err}
+ if _,err=tx.Exec(ctx,"UPDATE proxy_usage_reservations SET upload_bytes=$2,download_bytes=$3,settled_at=now() WHERE id=$1",id,upload,download);err!=nil{return err}
+ return tx.Commit(ctx)
+}
