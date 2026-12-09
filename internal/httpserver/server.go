@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"backend/internal/auth"
+ "backend/internal/proxycredentials"
 	"backend/internal/dashboard"
 	"backend/internal/dnsregistry"
  "backend/internal/dnsdomains"
@@ -21,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+ "time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -61,11 +63,13 @@ func NewRouter(
 	logger *slog.Logger,
  extras ...any,
 ) http.Handler {
+ var proxyHandler *proxycredentials.Handler
  var emailAdmin *emailnotifications.AdminHandler
  var onlineHandler *networksessions.AdminHandler
  var agentHandler *networksessions.AgentHandler
  for _,extra:=range extras {
   switch h:=extra.(type) {
+  case *proxycredentials.Handler: proxyHandler=h
   case *emailnotifications.AdminHandler: emailAdmin=h
   case *networksessions.AdminHandler: onlineHandler=h
   case *networksessions.AgentHandler: agentHandler=h
@@ -78,6 +82,13 @@ func NewRouter(
 	r.Use(security.RequestLogger(logger))
 	r.Use(cors.Middleware)
 	r.Use(security.SecurityHeaders)
+ if proxyHandler!=nil {
+  limiter:=security.NewRateLimiter(600,time.Minute)
+  userLimiter:=security.NewRateLimiter(10,time.Minute)
+  r.With(limiter.Middleware(func(*http.Request)string{return "proxy-auth"})).Post("/api/v1/internal/network/proxy/authenticate",proxyHandler.Authenticate)
+  r.With(requireAuthMiddleware,userLimiter.Middleware(func(*http.Request)string{return "proxy-credentials"})).Post("/api/v1/me/proxy/credentials",proxyHandler.Rotate)
+  r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials",proxyHandler.Revoke)
+ }
 
 	if alertHandler.Enabled() {r.Post("/api/v1/internal/alerts",alertHandler.Ingest)}
  r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
