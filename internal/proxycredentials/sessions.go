@@ -37,3 +37,13 @@ func(s Store) ReportSession(ctx context.Context,node string,v SessionReport)erro
  AND network_sessions.upload_bytes<=EXCLUDED.upload_bytes AND network_sessions.download_bytes<=EXCLUDED.download_bytes`,node,v.SessionID.String(),ip.Unmap().String(),v.ConnectedAt,v.UploadBytes,v.DownloadBytes,v.Closed,v.ReservationID)
  if err!=nil{return err};if tag.RowsAffected()!=1{return errors.New("session report rejected")};return nil
 }
+
+ // RegisterNode reserves a dedicated proxy-prefixed identity, without advertising DNS routing capacity.
+ func(s Store) RegisterNode(ctx context.Context,node,region string)error{
+  if len(node)<7||len(node)>128||node[:6]!="proxy-"||len(region)==0||len(region)>64{return errors.New("invalid proxy node")}
+  tag,err:=s.DB.Exec(ctx,`INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,last_seen_at)
+ VALUES($1,$2,0,0,'online',now())
+ ON CONFLICT(id) DO UPDATE SET last_seen_at=now(),status='online',revision=nextval('network_agent_health_revision_seq')
+ WHERE network_agent_health.region=EXCLUDED.region AND network_agent_health.sni_capacity=0 AND network_agent_health.route_capacity=0`,node,region)
+  if err!=nil{return err};if tag.RowsAffected()!=1{return errors.New("node identity conflict")};return nil
+ }
