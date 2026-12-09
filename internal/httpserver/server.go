@@ -90,6 +90,8 @@ func NewRouter(
   r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials",proxyHandler.Revoke)
   r.Post("/api/v1/internal/network/proxy/usage/reserve",proxyHandler.ReserveUsage)
   r.Post("/api/v1/internal/network/proxy/usage/settle",proxyHandler.SettleUsage)
+  r.Post("/api/v1/internal/network/proxy/nodes/register",proxyHandler.RegisterNode)
+  r.Post("/api/v1/internal/network/proxy/sessions/report",proxyHandler.ReportSession)
  }
 
 	if alertHandler.Enabled() {r.Post("/api/v1/internal/alerts",alertHandler.Ingest)}
