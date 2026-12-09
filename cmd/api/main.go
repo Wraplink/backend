@@ -1,6 +1,8 @@
 package main
 
 import (
+ "backend/internal/proxycredentials"
+ "encoding/json"
 	"backend/internal/auth"
 	"backend/internal/bootstrap"
 	"backend/internal/config"
@@ -312,7 +314,15 @@ func main() {
   return id,nil
  }}
 
-	router := httpserver.NewRouter(
+ var proxyHandler *proxycredentials.Handler
+ if os.Getenv("WRAPLINK_PROXY_ENABLED")=="true" {
+  tokens:=map[string]string{}
+  if err:=json.Unmarshal([]byte(os.Getenv("WRAPLINK_PROXY_NODE_TOKENS")),&tokens);err!=nil||len(tokens)==0{logger.Error("invalid proxy node configuration");os.Exit(1)}
+  seen:=map[string]bool{}
+  for id,token:=range tokens{if strings.TrimSpace(id)==""||len(token)<32||seen[token]{logger.Error("invalid or duplicate proxy node token");os.Exit(1)};seen[token]=true}
+  proxyHandler=&proxycredentials.Handler{Store:proxycredentials.Store{DB:db},NodeTokens:tokens}
+ }
+ router := httpserver.NewRouter(
 		plansHandler,
         supportHandler,
         slackreport.NewAlertHandler(db),
@@ -346,6 +356,7 @@ func main() {
 		passwordResetRateLimitMiddleware,
 		cors,
 		logger,
+        proxyHandler,
         emailAdmin,
         onlineHandler,
         &networksessions.AgentHandler{Repository:onlineRepository},
