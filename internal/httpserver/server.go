@@ -92,6 +92,8 @@ func NewRouter(
   r.Post("/api/v1/internal/network/proxy/usage/settle",proxyHandler.SettleUsage)
   r.Post("/api/v1/internal/network/proxy/nodes/register",proxyHandler.RegisterNode)
   r.Post("/api/v1/internal/network/proxy/sessions/report",proxyHandler.ReportSession)
+  r.Post("/api/v1/internal/network/proxy/sessions/commands",proxyHandler.Commands)
+  r.Post("/api/v1/internal/network/proxy/sessions/ack",proxyHandler.Acknowledge)
  }
 
 	if alertHandler.Enabled() {r.Post("/api/v1/internal/alerts",alertHandler.Ingest)}
