@@ -1,0 +1,39 @@
+package proxycredentials
+
+import (
+ "context"
+ "errors"
+ "net/netip"
+ "time"
+ "github.com/google/uuid"
+)
+
+type SessionReport struct {
+ SessionID uuid.UUID
+ ReservationID uuid.UUID
+ ClientIP string
+ ConnectedAt time.Time
+ UploadBytes,DownloadBytes int64
+ Closed bool
+}
+
+// ReportSession derives ownership from the node-bound accounting reservation.
+// Counters are cumulative per tunnel and do not deduct bandwidth a second time.
+func(s Store) ReportSession(ctx context.Context,node string,v SessionReport)error{
+ ip,err:=netip.ParseAddr(v.ClientIP)
+ if err!=nil||ip.Zone()!=""||node==""||v.SessionID==uuid.Nil||v.ReservationID==uuid.Nil||v.UploadBytes<0||v.DownloadBytes<0||v.ConnectedAt.IsZero()||v.ConnectedAt.After(time.Now()){return errors.New("invalid session report")}
+ tag,err:=s.DB.Exec(ctx,`INSERT INTO network_sessions(agent_id,agent_session_id,user_id,subscription_id,client_ip,mode,protocol,connected_at,last_activity_at,last_report_at,upload_bytes,download_bytes,state,disconnected_at,proxy_credential_id)
+ SELECT r.node_id,$2,c.user_id,r.subscription_id,$3::inet,'proxy','tcp',$4,now(),now(),$5,$6,
+ CASE WHEN $7 THEN 'disconnected' ELSE 'online' END,CASE WHEN $7 THEN now() ELSE NULL END,c.id
+ FROM proxy_usage_reservations r JOIN proxy_credentials c ON c.id=r.credential_id
+ JOIN user_subscriptions sub ON sub.id=r.subscription_id AND sub.user_id=c.user_id
+ JOIN users u ON u.id=c.user_id
+ WHERE r.node_id=$1 AND r.id=$8 AND ($7 OR (c.revoked_at IS NULL AND u.account_status='active' AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now() AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)))
+ ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=now(),last_report_at=now(),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=EXCLUDED.disconnected_at
+ WHERE network_sessions.mode='proxy' AND network_sessions.state='online'
+ AND network_sessions.proxy_credential_id=EXCLUDED.proxy_credential_id
+ AND network_sessions.user_id=EXCLUDED.user_id AND network_sessions.subscription_id=EXCLUDED.subscription_id
+ AND network_sessions.client_ip=EXCLUDED.client_ip AND network_sessions.connected_at=EXCLUDED.connected_at
+ AND network_sessions.upload_bytes<=EXCLUDED.upload_bytes AND network_sessions.download_bytes<=EXCLUDED.download_bytes`,node,v.SessionID.String(),ip.Unmap().String(),v.ConnectedAt,v.UploadBytes,v.DownloadBytes,v.Closed,v.ReservationID)
+ if err!=nil{return err};if tag.RowsAffected()!=1{return errors.New("session report rejected")};return nil
+}
