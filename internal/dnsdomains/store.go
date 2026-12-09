@@ -30,7 +30,7 @@ func (s Store) Create(ctx context.Context,d DomainInput)(Domain,error){
 }
 func (s Store) Update(ctx context.Context,id string,d DomainInput)(Domain,error){
  result,err:=scanDomain(s.DB.QueryRow(ctx,`UPDATE dns_managed_domains SET domain=$2,enabled=$3,mode=$4,agent_id=$5,override_ip=$6::inet,fallback_mode=$7,priority=$8,connection_modes=COALESCE($9::text[],ARRAY[]::text[]),updated_at=now()
- WHERE id=$1::uuid RETURNING `+columns,id,d.Domain,d.Enabled,d.Mode,d.AgentID,d.OverrideIP,d.FallbackMode,d.Priority))
+ WHERE id=$1::uuid RETURNING `+columns,id,d.Domain,d.Enabled,d.Mode,d.AgentID,d.OverrideIP,d.FallbackMode,d.Priority,d.ConnectionModes))
  if errors.Is(err,pgx.ErrNoRows){return Domain{},ErrNotFound};return result,err
 }
 func (s Store) Delete(ctx context.Context,id string)error{
