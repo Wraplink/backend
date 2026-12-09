@@ -3,6 +3,7 @@ CREATE TABLE proxy_usage_reservations (
  node_id text NOT NULL,
  credential_id uuid NOT NULL REFERENCES proxy_credentials(id) ON DELETE CASCADE,
  subscription_id uuid NOT NULL REFERENCES user_subscriptions(id) ON DELETE CASCADE,
+ unlimited boolean NOT NULL DEFAULT false,
  reserved_bytes bigint NOT NULL CHECK (reserved_bytes > 0),
  upload_bytes bigint NOT NULL DEFAULT 0 CHECK (upload_bytes >= 0),
  download_bytes bigint NOT NULL DEFAULT 0 CHECK (download_bytes >= 0),
