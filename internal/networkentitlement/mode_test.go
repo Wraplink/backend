@@ -3,7 +3,7 @@ package networkentitlement
 import "testing"
 
 func TestConnectionModeValid(t *testing.T) {
-	for _, mode := range []ConnectionMode{ConnectionModeGaming, ConnectionModeDeveloper} {
+	for _, mode := range []ConnectionMode{ConnectionModeGaming, ConnectionModeDeveloper, ConnectionModeProxy} {
 		if !mode.Valid() {
 			t.Fatalf("expected mode %q to be valid", mode)
 		}
