@@ -88,6 +88,8 @@ func NewRouter(
   r.With(limiter.Middleware(func(*http.Request)string{return "proxy-auth"})).Post("/api/v1/internal/network/proxy/authenticate",proxyHandler.Authenticate)
   r.With(requireAuthMiddleware,userLimiter.Middleware(func(*http.Request)string{return "proxy-credentials"})).Post("/api/v1/me/proxy/credentials",proxyHandler.Rotate)
   r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials",proxyHandler.Revoke)
+  r.Post("/api/v1/internal/network/proxy/usage/reserve",proxyHandler.ReserveUsage)
+  r.Post("/api/v1/internal/network/proxy/usage/settle",proxyHandler.SettleUsage)
  }
 
 	if alertHandler.Enabled() {r.Post("/api/v1/internal/alerts",alertHandler.Ingest)}
