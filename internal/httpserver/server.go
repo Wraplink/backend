@@ -207,6 +207,10 @@ func NewRouter(
 		monitor := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor))
 		manage := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkManage))
 		if proxyHandler != nil {
+			monitor.Get("/proxy/nodes", proxyHandler.AdminNodes)
+			monitor.Get("/proxy/authorizations", proxyHandler.AdminIPAuthorizations)
+			manage.Put("/proxy/nodes/{nodeID}", proxyHandler.AdminUpdateNode)
+			manage.Delete("/proxy/authorizations/{authorizationID}", proxyHandler.AdminRevokeIP)
 			manage.Post("/usage/reconcile", proxyHandler.ReconcileUsage)
 		}
 

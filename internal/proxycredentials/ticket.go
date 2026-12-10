@@ -34,11 +34,15 @@ func (s Store) issueTicket(ctx context.Context, node string, g Grant) (Grant, er
 		(SELECT tunnel_id FROM proxy_tunnel_tickets WHERE expires_at <= now() ORDER BY expires_at LIMIT 32)`); err != nil {
 		return Grant{}, err
 	}
-	_, err = s.DB.Exec(ctx, `INSERT INTO proxy_tunnel_tickets
+	tag, err := s.DB.Exec(ctx, `INSERT INTO proxy_tunnel_tickets
 		(tunnel_id,node_id,credential_id,subscription_id,secret_hash,expires_at)
-		VALUES($1,$2,$3,$4,$5,$6)`, g.TunnelID, node, g.CredentialID, g.SubscriptionID, hash[:], g.ExpiresAt)
+		SELECT $1,$2,$3,$4,$5,$6
+	WHERE NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=$2 AND n.proxy_disabled)`, g.TunnelID, node, g.CredentialID, g.SubscriptionID, hash[:], g.ExpiresAt)
 	if err != nil {
 		return Grant{}, err
+	}
+	if tag.RowsAffected() != 1 {
+		return Grant{}, errors.New("proxy node disabled")
 	}
 	g.Ticket = token
 	return g, nil
@@ -50,8 +54,10 @@ func (s Store) checkTicket(ctx context.Context, node string, tunnel uuid.UUID, t
 	}
 	hash := sha256.Sum256([]byte(token))
 	var credential, subscription uuid.UUID
-	err := s.DB.QueryRow(ctx, `SELECT credential_id,subscription_id FROM proxy_tunnel_tickets
-		WHERE tunnel_id=$1 AND node_id=$2 AND secret_hash=$3 AND expires_at>clock_timestamp()`,
+	err := s.DB.QueryRow(ctx, `SELECT t.credential_id,t.subscription_id FROM proxy_tunnel_tickets t JOIN proxy_credentials c ON c.id=t.credential_id
+		WHERE (c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM ready_proxy_ip_nodes WHERE id=t.node_id))
+		AND NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=t.node_id AND n.proxy_disabled)
+		AND t.tunnel_id=$1 AND t.node_id=$2 AND t.secret_hash=$3 AND t.expires_at>clock_timestamp()`,
 		tunnel, node, hash[:]).Scan(&credential, &subscription)
 	if err != nil {
 		return Grant{}, err

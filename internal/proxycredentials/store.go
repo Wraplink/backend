@@ -51,7 +51,7 @@ func (s Store) Rotate(ctx context.Context, user uuid.UUID) (Credential, error) {
 	if status != "active" {
 		return c, errors.New("inactive account")
 	}
-	if _, err := tx.Exec(ctx, "UPDATE proxy_credentials SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE proxy_credentials SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND entitlement_id IS NULL", user); err != nil {
 		return c, err
 	}
 	if _, err := tx.Exec(ctx, "INSERT INTO proxy_credentials(id,user_id,secret_hash) VALUES($1,$2,$3)", id, user, hash[:]); err != nil {
@@ -72,7 +72,7 @@ func (s Store) Revoke(ctx context.Context, user uuid.UUID) error {
 	if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", user).Scan(&id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE proxy_credentials SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE proxy_credentials SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND entitlement_id IS NULL", user); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -87,7 +87,7 @@ func (s Store) Validate(ctx context.Context, username, password string) (Grant, 
 	// Authenticate before invoking subscription promotion.
 	var user uuid.UUID
 	if err := s.DB.QueryRow(ctx, `SELECT c.user_id FROM proxy_credentials c JOIN users u ON u.id=c.user_id
- WHERE c.id=$1 AND c.secret_hash=$2 AND c.revoked_at IS NULL AND u.account_status='active'`, id, hash[:]).Scan(&user); err != nil {
+ WHERE c.id=$1 AND c.secret_hash=$2 AND c.entitlement_id IS NULL AND c.revoked_at IS NULL AND u.account_status='active'`, id, hash[:]).Scan(&user); err != nil {
 		return g, err
 	}
 	return s.validateCredential(ctx, id, user)
@@ -113,6 +113,8 @@ func (s Store) validateCredential(ctx context.Context, id, user uuid.UUID) (Gran
 	err := s.DB.QueryRow(ctx, `SELECT c.user_id,c.id,s.id,LEAST(s.expires_at,now()+interval '60 seconds')
  FROM proxy_credentials c JOIN users u ON u.id=c.user_id JOIN user_subscriptions s ON s.user_id=u.id
  WHERE c.id=$1 AND s.user_id=$2 AND c.revoked_at IS NULL AND u.account_status='active'
+ AND (c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
+     WHERE a.id=c.id AND a.subscription_id=s.id))
  AND s.status='active' AND s.starts_at<=now() AND s.expires_at>now()
  AND (s.unlimited_bandwidth OR s.used_bytes<s.data_limit_bytes)
  ORDER BY s.starts_at DESC LIMIT 1`, id, user).Scan(&g.UserID, &g.CredentialID, &g.SubscriptionID, &g.ExpiresAt)

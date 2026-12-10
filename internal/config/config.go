@@ -76,6 +76,7 @@ type NetworkProxyNodeConfig struct {
 	Host      string `yaml:"host"`
 	SOCKSPort int    `yaml:"socks-port"`
 	HTTPSPort int    `yaml:"https-port"`
+	HTTPPort  int    `json:"httpPort" yaml:"http-port"`
 }
 
 type NetworkProxyConfig struct {

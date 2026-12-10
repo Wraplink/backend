@@ -85,6 +85,8 @@ func (h *Handler) activate(w http.ResponseWriter, r *http.Request, userID uuid.U
 		switch {
 		case errors.Is(err, ErrNoUsableSubscription):
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "NO_USABLE_SUBSCRIPTION", "error": "No active plan with remaining bandwidth. Purchase another plan to connect."})
+		case errors.Is(err, ErrProxyUnavailable):
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "PROXY_UNAVAILABLE", "error": "No IP-authorizing proxy node is available."})
 		case errors.Is(err, ErrClientIPInUse):
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "CLIENT_IP_IN_USE", "error": "This public IP is already active on another account."})
 		case errors.Is(err, errIPApprovalUnavailable):

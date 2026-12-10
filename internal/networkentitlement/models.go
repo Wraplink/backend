@@ -10,6 +10,7 @@ import (
 var (
 	ErrNoUsableSubscription  = errors.New("no usable subscription")
 	ErrEntitlementNotFound   = errors.New("network entitlement not found")
+	ErrProxyUnavailable     = errors.New("no IP-authorizing proxy node is available")
 	ErrClientIPInUse         = errors.New("client IP is already in use")
 	ErrInvalidClientIP       = errors.New("invalid client IP")
 	ErrInvalidConnectionMode = errors.New("invalid connection mode")
