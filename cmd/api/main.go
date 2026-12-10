@@ -306,6 +306,7 @@ func main() {
 
 	onlineRepository, err := networksessions.NewRepository(db)
  if err != nil { logger.Error("failed to initialize network sessions", "error",err);os.Exit(1) }
+ go onlineRepository.RunObservations(ctx, logger)
  onlineHandler := &networksessions.AdminHandler{Repository:onlineRepository,HeartbeatTTL:45*time.Second,ActorID:func(r *http.Request)(uuid.UUID,error){
   id,ok:=requestcontext.UserID(r.Context())
   if !ok {return uuid.Nil,errors.New("administrator identity missing")}

@@ -125,6 +125,7 @@ func TestPostgresConcurrentPendingDisconnects(t *testing.T) {
  repository:=&Repository{DB:db}
  before,err:=repository.userStatus(ctx,userID)
  if err!=nil || before.OnlineSessions!=2 || before.LastAdminDisconnectAt!=nil {t.Fatalf("before disconnect: %+v %v",before,err)}
+ verifyObservedSessions(t, ctx, repository, userID, subscriptionID, agent, ip)
  command,err:=repository.SubmitDisconnect(ctx,httpSessionID,userID,"integration disconnect","http-"+suffix)
  if err!=nil {t.Fatalf("submit disconnect: %v",err)}
  pollReq:=httptest.NewRequest(http.MethodGet,"/api/v1/internal/network/sessions/commands",nil)
@@ -189,4 +190,6 @@ func TestPostgresConcurrentPendingDisconnects(t *testing.T) {
  var rolledBack int
  if err:=db.QueryRow(ctx,`SELECT count(*) FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2`,agent,first.AgentSessionID).Scan(&rolledBack);err!=nil {t.Fatal(err)}
  if rolledBack!=0 {t.Fatal("first batch session persisted despite transaction rollback")}
+ if _,err:=db.Exec(ctx,`UPDATE network_disconnect_commands SET state='failed' WHERE network_session_id=$1 AND state='pending'`,sessionID);err!=nil {t.Fatal(err)}
+ verifyOwnerDisconnect(t, ctx, repository, userID, sessionID, agent, *after.LastAdminDisconnectAt)
 }
