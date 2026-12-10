@@ -195,6 +195,8 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 		source := "proxy"
 		if strings.HasPrefix(node, "sni:") {
 			source = "edge-sni"
+		} else if strings.HasPrefix(node, "route:") {
+			source = "edge-route"
 		}
 		var user uuid.UUID
 		err = tx.QueryRow(ctx, `UPDATE user_subscriptions
