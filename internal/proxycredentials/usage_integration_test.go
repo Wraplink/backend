@@ -87,7 +87,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 			t.Fatalf("unexpected retried reservation %+v", reservation)
 		}
 	}
-	other, err := store.Reserve(ctx, node, credential.ID, 768, uuid.New())
+	other, err := store.Reserve(ctx, "proxy-second-node", credential.ID, 768, uuid.New())
 	if err != nil || other.Bytes != 256 {
 		t.Fatalf("remaining reservation %+v: %v", other, err)
 	}
@@ -145,6 +145,28 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	}
 	if reports != 2 || upload != 1124 || download != 1049 {
 		t.Fatalf("unexpected shared usage ledger: %d reports, %d uploaded, %d downloaded", reports, upload, download)
+	}
+	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET expires_at=now()-interval '1 second' WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
+	}
+	var next uuid.UUID
+	if err := db.QueryRow(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,plan_code,plan_name,price_minor,currency,
+		duration_days,data_limit_bytes,status)
+		VALUES($1,$2,$3,'Proxy integration',0,'USD',1,1024,'confirmed') RETURNING id`, user, plan, code).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := store.ValidateTicket(ctx, credential.ID)
+	if err != nil || grant.SubscriptionID != next {
+		t.Fatalf("reserved subscription was not promoted: %+v, %v", grant, err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE users SET account_status='suspended' WHERE id=$1", user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ValidateTicket(ctx, credential.ID); err == nil {
+		t.Fatal("suspended account renewed its tunnel")
+	}
+	if _, err := db.Exec(ctx, "UPDATE users SET account_status='active' WHERE id=$1", user); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.Revoke(ctx, user); err != nil {
 		t.Fatal(err)
