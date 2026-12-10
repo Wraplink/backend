@@ -140,6 +140,7 @@ func NewRouter(
         r.Post("/api/v1/internal/network/route-agent-ips",routeInventoryHandler.RegisterInventory)
         r.Post("/api/v1/internal/network/route-assignments/report",routeInventoryHandler.ReportAssignment)
         r.Post("/api/v1/internal/network/agents/forwarding-health",routeInventoryHandler.ReportForwardingHealth)
+        r.Post("/api/v1/internal/network/agents/gaming-health",routeInventoryHandler.ReportGamingHealth)
  r.Get("/api/v1/internal/network/managed-domains",dnsDomainsHandler.Snapshot)
         r.Post("/api/v1/internal/network/dns-queries/batch", dnsRegistryHandler.IngestDNSQueries)
 	}
@@ -159,6 +160,7 @@ func NewRouter(
         monitor.Get("/dns-queries",dnsRegistryHandler.AdminDNSQueries)
         manage.Delete("/dns-queries",dnsRegistryHandler.AdminClearDNSQueries)
         monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
+        monitor.Get("/gaming-health", routeInventoryHandler.AdminGamingHealth)
         if onlineHandler!=nil {
           online:=onlineHandler
           monitor.Get("/sessions",online.ListSessions)
