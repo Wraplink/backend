@@ -104,6 +104,9 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if reserved != 1024 {
 		t.Fatalf("concurrent nodes reserved %d bytes; want 1024", reserved)
 	}
+	if _, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 1); err == nil {
+		t.Fatal("fully reserved limited subscription acquired another edge allowance")
+	}
 	if _, err := db.Exec(ctx, `DELETE FROM proxy_usage_reservations
 		WHERE subscription_id=$1 AND (node_id LIKE 'proxy-contender-%' OR node_id LIKE 'sni:contender-%')`, subscription); err != nil {
 		t.Fatal(err)
@@ -207,16 +210,6 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	var used int64
 	if err := db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&used); err != nil || used != 125 {
 		t.Fatalf("charged %d bytes: %v", used, err)
-	}
-	// Exercise exhaustion only after the active entitlement concurrency tests.
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET used_bytes=data_limit_bytes WHERE id=$1", subscription); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 1); err == nil {
-		t.Fatal("exhausted limited subscription acquired an edge allowance")
-	}
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET used_bytes=125 WHERE id=$1", subscription); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)
