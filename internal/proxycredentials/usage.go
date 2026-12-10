@@ -163,6 +163,10 @@ func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
 // Settle is final and idempotent for identical counters. It remains available
 // after credential revocation so completed usage can be reconciled.
 func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, download int64) error {
+	return s.settle(ctx, node, id, upload, download, uuid.Nil, "")
+}
+
+func (s Store) settle(ctx context.Context, node string, id uuid.UUID, upload, download int64, actor uuid.UUID, evidence string) error {
 	if node == "" || id == uuid.Nil || upload < 0 || download < 0 {
 		return errors.New("invalid settlement")
 	}
@@ -178,8 +182,8 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 		return err
 	}
 	var reserved, oldUp, oldDown int64
-	var settled, activated, unlimitedRoute bool
-	err = tx.QueryRow(ctx, `SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL,activated,(unlimited AND route_allocation_id IS NOT NULL) FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node).Scan(&sub, &reserved, &oldUp, &oldDown, &settled, &activated, &unlimitedRoute)
+	var settled, activated, unlimitedRoute, expired bool
+	err = tx.QueryRow(ctx, `SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL,activated,(unlimited AND route_allocation_id IS NOT NULL),expires_at<=clock_timestamp() FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node).Scan(&sub, &reserved, &oldUp, &oldDown, &settled, &activated, &unlimitedRoute, &expired)
 	if err != nil {
 		return err
 	}
@@ -191,6 +195,9 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 			return nil
 		}
 		return errors.New("conflicting settlement")
+	}
+	if actor != uuid.Nil && (!expired || !activated) {
+		return errors.New("reservation is not eligible for reconciliation")
 	}
 	if total := upload + download; total > 0 {
 		source := "proxy"
@@ -213,7 +220,7 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 			return err
 		}
 	}
-	if _, err = tx.Exec(ctx, "UPDATE proxy_usage_reservations SET upload_bytes=$2,download_bytes=$3,settled_at=now() WHERE id=$1", id, upload, download); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE proxy_usage_reservations SET upload_bytes=$2,download_bytes=$3,settled_at=now(),reconciled_by=NULLIF($4,'00000000-0000-0000-0000-000000000000'::uuid),reconciliation_evidence=NULLIF($5,'') WHERE id=$1", id, upload, download, actor, evidence); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

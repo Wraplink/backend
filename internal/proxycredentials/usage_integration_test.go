@@ -181,12 +181,24 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := store.reconcile(ctx, user, recovered.ID, 0, 0, "stopped route counter fixture"); err == nil {
+		t.Fatal("live reservation could be reconciled")
+	}
 	expire(recovered.ID)
 	if _, err := store.reserve(ctx, node, credential.ID, 1, uuid.New(), true, uuid.Nil, uuid.Nil, ""); err == nil {
 		t.Fatal("expired activated allowance was reused before reconciliation")
 	}
-	if err := store.Settle(ctx, node, recovered.ID, 0, 0); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := store.reconcile(ctx, user, recovered.ID, 0, 0, "stopped route counter fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var auditor uuid.UUID
+	if err := db.QueryRow(ctx, "SELECT reconciled_by FROM proxy_usage_reservations WHERE id=$1", recovered.ID).Scan(&auditor); err != nil || auditor != user {
+		t.Fatalf("reconciliation audit missing: %v", err)
+	}
+	if err := store.Settle(ctx, node, recovered.ID, 1, 0); err == nil {
+		t.Fatal("conflicting retry replaced audited settlement")
 	}
 
 	session := SessionReport{SessionID: uuid.New(), ReservationID: requestID, ClientIP: "192.0.2.3",

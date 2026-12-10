@@ -203,6 +203,10 @@ func NewRouter(
 		r.Use(requireAuthMiddleware)
 		monitor := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor))
 		manage := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkManage))
+		if proxyHandler != nil {
+			manage.Post("/usage/reconcile", proxyHandler.ReconcileUsage)
+		}
+
 		monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
 		manage.Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
 		monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
