@@ -307,6 +307,10 @@ func NewRouter(
 		if onlineHandler != nil && onlineHandler.Repository != nil {
 			r.Get("/network/session-status", onlineHandler.Repository.UserStatusHandler)
 			r.Get("/network/session-stream", onlineHandler.Repository.UserStatusStream)
+			r.Get("/network/session-history", onlineHandler.Repository.UserHistoryHandler)
+			r.Get("/network/sessions", onlineHandler.Repository.UserSessionsHandler)
+			r.Post("/network/sessions/{sessionID}/disconnect", onlineHandler.Repository.UserDisconnectHandler)
+			r.Get("/network/disconnect-commands/{commandID}", onlineHandler.Repository.UserCommandHandler)
 		}
 		r.Get("/network/access", networkHandler.Access)
 		r.Post("/network/diagnostics/{type}", networkHandler.Diagnostic)

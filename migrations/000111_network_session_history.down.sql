@@ -1,0 +1,3 @@
+DROP TABLE network_session_observation_counts;
+DROP TABLE network_session_observations;
+ALTER TABLE network_disconnect_commands DROP COLUMN requested_by_owner;
