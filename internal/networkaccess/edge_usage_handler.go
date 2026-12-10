@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -20,6 +21,12 @@ func (h *Handler) IngestEdgeUsage(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("X-Network-Control-Key")
 	if subtle.ConstantTimeCompare([]byte(key), []byte(h.usageIngestKey)) != 1 {
 		writeJSONError(w, http.StatusUnauthorized, "invalid usage key")
+		return
+	}
+	// A legacy post-forwarding report is outside the reservation ledger.
+	// Drain its outbox before enabling strict quota on the control plane.
+	if os.Getenv("WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA") == "true" {
+		writeJSONError(w, http.StatusUpgradeRequired, "legacy edge usage requires a drained cutover")
 		return
 	}
 	var report EdgeUsageReport

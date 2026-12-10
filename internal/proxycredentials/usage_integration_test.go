@@ -71,7 +71,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifyTunnelTickets(t, store, node, verifiedGrant)
-	ip := "198.18." + fmt.Sprint(user[0]) + "." + fmt.Sprint(user[1])
+	ip := fmt.Sprintf("2001:db8:%x:%x:%x:%x:%x:%x", user[0:2], user[2:4], user[4:6], user[6:8], user[8:10], user[10:12])
 	if _, err := db.Exec(ctx, `INSERT INTO network_entitlements(user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
 		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
 		t.Fatal(err)
@@ -82,10 +82,32 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", routeAgent)
-	if _, err := db.Exec(ctx, `INSERT INTO network_allocations(id,domain,type,state,agent_id,address,generation,destination_ip,protocol,revision,expires_at)
-		VALUES($1,$2,'route','active',$3,'198.51.100.245',1,'192.0.2.2','tcp_udp',0,now()+interval '10 minutes')`, allocation, routeAgent+".example", routeAgent); err != nil {
+	routeDomain := routeAgent + ".example"
+	tx, err := db.Begin(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `INSERT INTO network_domain_policies(domain,mode,route) VALUES($1,'route','{"protocol":"tcp_udp"}')`, routeDomain); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO network_route_agent_ips(agent_id,public_ip,last_seen_at) VALUES($1,'2001:db8:125::245',now())`, routeAgent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO network_route_assignments(domain,agent_ip_id,destination_ip,protocol,state,generation)
+		SELECT $1,id,'192.0.2.2','tcp_udp','active',1 FROM network_route_agent_ips WHERE agent_id=$2`, routeDomain, routeAgent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO network_allocations(id,domain,type,state,agent_id,address,generation,destination_ip,protocol,revision,expires_at)
+		VALUES($1,$2,'route','active',$3,'2001:db8:125::245',1,'192.0.2.2','tcp_udp',0,now()+interval '10 minutes')`, allocation, routeDomain, routeAgent); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(context.Background(), "DELETE FROM network_route_agent_ips WHERE agent_id=$1", routeAgent)
+	defer db.Exec(context.Background(), "DELETE FROM network_domain_policies WHERE domain=$1", routeDomain)
+	defer db.Exec(context.Background(), "DELETE FROM network_route_assignments WHERE domain=$1", routeDomain)
 	defer db.Exec(context.Background(), "DELETE FROM network_allocations WHERE id=$1", allocation)
 	verifySharedRouteBudget(t, store, credential.ID, subscription, node, routeAgent, allocation, ip)
 	// Distinct requests on distinct nodes compete for one subscription row.
@@ -308,7 +330,7 @@ func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uui
 				r, err = s.reserveEdge(ctx, "route:"+routeAgent, id, ip, 40, allocation)
 			}
 			if err != nil {
-				t.Error(err)
+				t.Errorf("forwarding path %d reserve: %v", path, err)
 			}
 			results <- r
 		})
@@ -327,9 +349,20 @@ func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uui
 	}
 	r, err := s.reserveEdge(ctx, "route:"+routeAgent, uuid.New(), ip, 30, allocation)
 	if err != nil {
+		t.Fatalf("reserve route before generation change: %v", err)
+	}
+	generationTx, err := s.DB.Begin(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.Exec(ctx, "UPDATE network_allocations SET generation=generation+1 WHERE id=$1", allocation); err != nil {
+	defer generationTx.Rollback(ctx)
+	if _, err = generationTx.Exec(ctx, "UPDATE network_route_assignments SET generation=generation+1 WHERE domain=$1", routeAgent+".example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = generationTx.Exec(ctx, "UPDATE network_allocations SET generation=generation+1 WHERE id=$1", allocation); err != nil {
+		t.Fatal(err)
+	}
+	if err = generationTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Activate(ctx, "route:"+routeAgent, r.ID); err == nil {
@@ -353,9 +386,41 @@ func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uui
 			t.Fatal(err)
 		}
 	}
+	routeNode := "route:" + routeAgent
+	uncertain, err := s.reserveEdge(ctx, routeNode, uuid.New(), ip, 30, allocation)
+	if err != nil {
+		t.Fatalf("reserve uncertain route: %v", err)
+	}
+	if err = s.Activate(ctx, routeNode, uncertain.ID); err != nil {
+		t.Fatalf("activate uncertain route: %v", err)
+	}
+	if ok, err := s.edgeReconciled(ctx, routeNode, uncertain.ID); err != nil || ok {
+		t.Fatalf("unsettled reservation acknowledged: %t %v", ok, err)
+	}
+	if _, err = s.DB.Exec(ctx, "UPDATE proxy_usage_reservations SET expires_at=now()-interval '1 second' WHERE id=$1", uncertain.ID); err != nil {
+		t.Fatal(err)
+	}
+	var actor uuid.UUID
+	if err = s.DB.QueryRow(ctx, "SELECT user_id FROM user_subscriptions WHERE id=$1", subscription).Scan(&actor); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = s.reconcile(ctx, actor, uncertain.ID, 10, 5, "isolated origin capture"); err != nil {
+			t.Fatalf("reconcile uncertain route: %v", err)
+		}
+	}
+	if ok, err := s.edgeReconciled(ctx, routeNode, uncertain.ID); err != nil || !ok {
+		t.Fatalf("audited settlement not acknowledged: %t %v", ok, err)
+	}
+	if ok, err := s.edgeReconciled(ctx, routeNode+"-other", uncertain.ID); err != nil || ok {
+		t.Fatalf("other node received settlement receipt: %t %v", ok, err)
+	}
+	if ok, err := s.edgeReconciled(ctx, routeNode, r.ID); err != nil || ok {
+		t.Fatalf("ordinary settlement received operator receipt: %t %v", ok, err)
+	}
 	var measured int64
-	if err = s.DB.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&measured); err != nil || measured != 100 {
-		t.Fatalf("unlimited route usage = %d, want 100: %v", measured, err)
+	if err = s.DB.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&measured); err != nil || measured != 115 {
+		t.Fatalf("unlimited route usage = %d, want 115: %v", measured, err)
 	}
 	if _, err := s.DB.Exec(ctx, "UPDATE user_subscriptions SET data_limit_bytes=1024,unlimited_bandwidth=false,used_bytes=0 WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)

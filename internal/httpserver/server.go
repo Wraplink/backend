@@ -105,9 +105,11 @@ func NewRouter(
 		r.Post("/api/v1/internal/network/sni-bandwidth/reserve", edgeAllowance.Routes("reserve"))
 		r.Post("/api/v1/internal/network/sni-bandwidth/activate", edgeAllowance.Routes("activate"))
 		r.Post("/api/v1/internal/network/sni-bandwidth/settle", edgeAllowance.Routes("settle"))
+		r.Post("/api/v1/internal/network/sni-bandwidth/reconciled", edgeAllowance.Routes("reconciled"))
 		r.Post("/api/v1/internal/network/route-bandwidth/reserve", edgeAllowance.RouteBandwidth("reserve"))
 		r.Post("/api/v1/internal/network/route-bandwidth/activate", edgeAllowance.RouteBandwidth("activate"))
 		r.Post("/api/v1/internal/network/route-bandwidth/settle", edgeAllowance.RouteBandwidth("settle"))
+		r.Post("/api/v1/internal/network/route-bandwidth/reconciled", edgeAllowance.RouteBandwidth("reconciled"))
 	}
 
 	if alertHandler.Enabled() {

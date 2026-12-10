@@ -47,3 +47,14 @@ func (s Store) reconcile(ctx context.Context, actor, id uuid.UUID, up, down int6
 	}
 	return s.settle(ctx, node, id, up, down, actor, evidence)
 }
+
+// edgeReconciled only acknowledges an operator settlement for this node.
+func (s Store) edgeReconciled(ctx context.Context, node string, id uuid.UUID) (bool, error) {
+	var reconciled bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM proxy_usage_reservations
+		WHERE id=$1 AND node_id=$2
+		AND settled_at IS NOT NULL AND reconciled_by IS NOT NULL
+	)`, id, node).Scan(&reconciled)
+	return reconciled, err
+}

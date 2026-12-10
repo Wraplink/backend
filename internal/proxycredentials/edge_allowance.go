@@ -38,12 +38,12 @@ func (h EdgeAllowanceHandler) routes(action string, route bool) http.HandlerFunc
 			node = "route:" + agent
 		}
 		var in struct {
-			ID       uuid.UUID `json:"id"`
+			ID           uuid.UUID `json:"id"`
 			AllocationID uuid.UUID `json:"allocation_id"`
-			ClientIP string    `json:"client_ip"`
-			Bytes    int64     `json:"bytes"`
-			Upload   int64     `json:"upload_bytes"`
-			Download int64     `json:"download_bytes"`
+			ClientIP     string    `json:"client_ip"`
+			Bytes        int64     `json:"bytes"`
+			Upload       int64     `json:"upload_bytes"`
+			Download     int64     `json:"download_bytes"`
 		}
 		if !decodeUsage(w, r, &in) || in.ID == uuid.Nil {
 			respond(w, 400, map[string]string{"error": "invalid allowance request"})
@@ -65,6 +65,13 @@ func (h EdgeAllowanceHandler) routes(action string, route bool) http.HandlerFunc
 			err = h.Store.Activate(r.Context(), node, in.ID)
 		case "settle":
 			err = h.Store.Settle(r.Context(), node, in.ID, in.Upload, in.Download)
+		case "reconciled":
+			var complete bool
+			complete, err = h.Store.edgeReconciled(r.Context(), node, in.ID)
+			if err == nil {
+				respond(w, 200, map[string]bool{"reconciled": complete})
+				return
+			}
 		default:
 			http.NotFound(w, r)
 			return
@@ -129,7 +136,7 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 		var gen int64
 		err = tx.QueryRow(ctx, `SELECT expires_at,generation FROM network_allocations
 			WHERE id=$1 AND agent_id=$2 AND type='route' AND state='active'
-			AND expires_at>clock_timestamp() FOR SHARE`, allocation, strings.TrimPrefix(node, "route:")).Scan(&expiry,&gen)
+			AND expires_at>clock_timestamp() FOR SHARE`, allocation, strings.TrimPrefix(node, "route:")).Scan(&expiry, &gen)
 		if err != nil {
 			return Reservation{}, err
 		}
