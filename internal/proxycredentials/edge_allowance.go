@@ -60,10 +60,16 @@ func (h EdgeAllowanceHandler) Routes(action string) http.HandlerFunc {
 }
 
 func (s Store) reserveSNI(ctx context.Context, node string, id uuid.UUID, ip string, requested int64) (Reservation, error) {
+	return s.reserveEdge(ctx, node, id, ip, requested)
+}
+
+// reserveEdge is the common entitlement-backed reservation path.
+// Full Route callers must additionally validate their allocation before use.
+func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip string, requested int64) (Reservation, error) {
 	var out Reservation
 	address, err := netip.ParseAddr(ip)
 	if err != nil || address.Zone() != "" || requested <= 0 || requested > MaxReservationBytes || id == uuid.Nil {
-		return out, errors.New("invalid SNI allowance")
+		return out, errors.New("invalid edge allowance")
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -107,7 +113,7 @@ func (s Store) reserveSNI(ctx context.Context, node string, id uuid.UUID, ip str
 	}
 	if hasExisting {
 		if !same || !usable {
-			return Reservation{}, errors.New("SNI allowance unavailable")
+			return Reservation{}, errors.New("edge allowance unavailable")
 		}
 		return out, nil
 	}
