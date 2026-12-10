@@ -76,6 +76,18 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
 		t.Fatal(err)
 	}
+	routeAgent := "route-" + uuid.NewString()
+	allocation := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO network_agent_health(id,route_capacity,status,last_seen_at) VALUES($1,1,'online',now())`, routeAgent); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", routeAgent)
+	if _, err := db.Exec(ctx, `INSERT INTO network_allocations(id,domain,type,state,agent_id,address,generation,destination_ip,protocol,revision,expires_at)
+		VALUES($1,$2,'route','active',$3,'198.51.100.245',1,'192.0.2.2','tcp_udp',0,now()+interval '10 minutes')`, allocation, routeAgent+".example", routeAgent); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(context.Background(), "DELETE FROM network_allocations WHERE id=$1", allocation)
+	verifySharedRouteBudget(t, store, credential.ID, subscription, node, routeAgent, allocation, ip)
 	// Distinct requests on distinct nodes compete for one subscription row.
 	allowances := make(chan Reservation, 16)
 	var contenders sync.WaitGroup
@@ -259,5 +271,81 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	}
 	if _, err := store.Validate(ctx, credential.ID.String(), credential.Password); err == nil {
 		t.Fatal("revoked credential was accepted")
+	}
+}
+
+func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uuid.UUID, proxyNode, routeAgent string, allocation uuid.UUID, ip string) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.DB.Exec(ctx, "UPDATE user_subscriptions SET data_limit_bytes=100 WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	results := make(chan Reservation, 3)
+	for path := range 3 {
+		workers.Go(func() {
+			id := uuid.New()
+			var r Reservation
+			var err error
+			switch path {
+			case 0:
+				r, err = s.Reserve(ctx, proxyNode, credential, 40, id)
+			case 1:
+				r, err = s.reserveSNI(ctx, "sni:strict-fixture", id, ip, 40)
+			case 2:
+				r, err = s.reserveEdge(ctx, "route:"+routeAgent, id, ip, 40, allocation)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			results <- r
+		})
+	}
+	workers.Wait()
+	close(results)
+	var total int64
+	for r := range results {
+		total += r.Bytes
+	}
+	if total != 100 {
+		t.Fatalf("combined route, SNI and Proxy reservation = %d, want 100", total)
+	}
+	if _, err := s.DB.Exec(ctx, "DELETE FROM proxy_usage_reservations WHERE subscription_id=$1 AND requested_bytes=40", subscription); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.reserveEdge(ctx, "route:"+routeAgent, uuid.New(), ip, 30, allocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.Exec(ctx, "UPDATE network_allocations SET generation=generation+1 WHERE id=$1", allocation); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Activate(ctx, "route:"+routeAgent, r.ID); err == nil {
+		t.Fatal("stale route allocation activated")
+	}
+	if err = s.Settle(ctx, "route:"+routeAgent, r.ID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
+	}
+	r, err = s.reserveEdge(ctx, "route:"+routeAgent, uuid.New(), ip, 30, allocation)
+	if err != nil || !r.Unlimited {
+		t.Fatalf("unlimited route reservation rejected: %v", err)
+	}
+	if err = s.Activate(ctx, "route:"+routeAgent, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = s.Settle(ctx, "route:"+routeAgent, r.ID, 70, 30); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var measured int64
+	if err = s.DB.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&measured); err != nil || measured != 100 {
+		t.Fatalf("unlimited route usage = %d, want 100: %v", measured, err)
+	}
+	if _, err := s.DB.Exec(ctx, "UPDATE user_subscriptions SET data_limit_bytes=1024,unlimited_bandwidth=false,used_bytes=0 WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
 	}
 }

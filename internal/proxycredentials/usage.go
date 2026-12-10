@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -177,12 +178,12 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 		return err
 	}
 	var reserved, oldUp, oldDown int64
-	var settled, activated bool
-	err = tx.QueryRow(ctx, `SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL,activated FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node).Scan(&sub, &reserved, &oldUp, &oldDown, &settled, &activated)
+	var settled, activated, unlimitedRoute bool
+	err = tx.QueryRow(ctx, `SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL,activated,(unlimited AND route_allocation_id IS NOT NULL) FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node).Scan(&sub, &reserved, &oldUp, &oldDown, &settled, &activated, &unlimitedRoute)
 	if err != nil {
 		return err
 	}
-	if upload > reserved || download > reserved-upload || (!activated && (upload != 0 || download != 0)) {
+	if upload > math.MaxInt64-download || (!unlimitedRoute && (upload > reserved || download > reserved-upload)) || (!activated && (upload != 0 || download != 0)) {
 		return errors.New("allowance exceeded")
 	}
 	if settled {
