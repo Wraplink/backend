@@ -2,6 +2,7 @@ package proxycredentials
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -21,10 +22,10 @@ type Reservation struct {
 
 // Reserve tracks outstanding limited-plan allowances separately from actual usage.
 func (s Store) Reserve(ctx context.Context, node string, credential uuid.UUID, requested int64, requestID uuid.UUID) (Reservation, error) {
-	return s.reserve(ctx, node, credential, requested, requestID, false)
+	return s.reserve(ctx, node, credential, requested, requestID, false, uuid.Nil, uuid.Nil, "")
 }
 
-func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, requested int64, requestID uuid.UUID, requireActivation bool) (Reservation, error) {
+func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, requested int64, requestID uuid.UUID, requireActivation bool, tunnel, subscription uuid.UUID, ticket string) (Reservation, error) {
 	var out Reservation
 	if node == "" || credential == uuid.Nil || requested <= 0 || requested > MaxReservationBytes {
 		return out, errors.New("invalid reservation")
@@ -41,20 +42,30 @@ func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, r
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	if tunnel != uuid.Nil {
+		hash := sha256.Sum256([]byte(ticket))
+		var current uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT tunnel_id FROM proxy_tunnel_tickets
+			WHERE tunnel_id=$1 AND node_id=$2 AND secret_hash=$3 AND expires_at>clock_timestamp()
+			FOR SHARE`, tunnel, node, hash[:]).Scan(&current)
+		if err != nil {
+			return out, err
+		}
+	}
 	// Serialize retries even if the user's subscription changes between attempts.
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", requestID.String()); err != nil {
 		return out, err
 	}
 	existing := Reservation{ID: requestID}
 	var previousNode string
-	var previousCredential uuid.UUID
+	var previousCredential, previousTunnel uuid.UUID
 	var previousRequested int64
 	var usable bool
-	err = tx.QueryRow(ctx, `SELECT node_id,credential_id,requested_bytes,subscription_id,reserved_bytes,unlimited,expires_at,
+	err = tx.QueryRow(ctx, `SELECT node_id,credential_id,requested_bytes,COALESCE(tunnel_id,'00000000-0000-0000-0000-000000000000'::uuid),subscription_id,reserved_bytes,unlimited,expires_at,
  settled_at IS NULL AND expires_at>now() FROM proxy_usage_reservations WHERE id=$1`, requestID).
-		Scan(&previousNode, &previousCredential, &previousRequested, &existing.SubscriptionID, &existing.Bytes, &existing.Unlimited, &existing.ExpiresAt, &usable)
+		Scan(&previousNode, &previousCredential, &previousRequested, &previousTunnel, &existing.SubscriptionID, &existing.Bytes, &existing.Unlimited, &existing.ExpiresAt, &usable)
 	if err == nil {
-		if previousNode != node || previousCredential != credential || previousRequested != requested || !usable {
+		if previousNode != node || previousCredential != credential || previousRequested != requested || previousTunnel != tunnel || (subscription != uuid.Nil && existing.SubscriptionID != subscription) || !usable {
 			return out, errors.New("reservation unavailable")
 		}
 		return existing, nil
@@ -67,9 +78,10 @@ func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, r
 	err = tx.QueryRow(ctx, `SELECT sub.id,sub.unlimited_bandwidth,GREATEST(sub.data_limit_bytes-sub.used_bytes,0),LEAST(sub.expires_at,now()+interval '60 seconds')
  FROM proxy_credentials c JOIN users u ON u.id=c.user_id JOIN user_subscriptions sub ON sub.user_id=u.id
  WHERE c.id=$1 AND c.revoked_at IS NULL AND u.account_status='active'
+ AND ($2='00000000-0000-0000-0000-000000000000'::uuid OR sub.id=$2)
  AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
  AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
- ORDER BY sub.starts_at DESC LIMIT 1 FOR UPDATE OF sub`, credential).Scan(&out.SubscriptionID, &unlimited, &remaining, &out.ExpiresAt)
+ ORDER BY sub.starts_at DESC LIMIT 1 FOR UPDATE OF sub`, credential, subscription).Scan(&out.SubscriptionID, &unlimited, &remaining, &out.ExpiresAt)
 	if err != nil {
 		return Reservation{}, err
 	}
@@ -90,7 +102,7 @@ func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, r
 		return Reservation{}, errors.New("quota exhausted")
 	}
 	out.ID = requestID
-	if _, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at,unlimited,requested_bytes,activated) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, out.ID, node, credential, out.SubscriptionID, out.Bytes, out.ExpiresAt, out.Unlimited, requested, !requireActivation); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at,unlimited,requested_bytes,activated,tunnel_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,'00000000-0000-0000-0000-000000000000'::uuid))`, out.ID, node, credential, out.SubscriptionID, out.Bytes, out.ExpiresAt, out.Unlimited, requested, !requireActivation, tunnel); err != nil {
 		return Reservation{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -115,7 +127,9 @@ func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE proxy_usage_reservations SET activated=true
-		WHERE id=$1 AND node_id=$2 AND settled_at IS NULL AND expires_at>clock_timestamp()`, id, node)
+		WHERE id=$1 AND node_id=$2 AND settled_at IS NULL AND expires_at>clock_timestamp()
+		AND (tunnel_id IS NULL OR EXISTS (SELECT 1 FROM proxy_tunnel_tickets t
+			WHERE t.tunnel_id=proxy_usage_reservations.tunnel_id AND t.node_id=$2 AND t.expires_at>clock_timestamp()))`, id, node)
 	if err != nil {
 		return err
 	}

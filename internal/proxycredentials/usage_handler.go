@@ -28,8 +28,7 @@ func decodeUsage(w http.ResponseWriter, r *http.Request, v any) bool {
 func (h *Handler) ReserveUsage(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Node              string    `json:"node_id"`
-		Username          string    `json:"username"`
-		Password          string    `json:"password"`
+		TunnelID          uuid.UUID `json:"tunnel_id"`
 		Bytes             int64     `json:"bytes"`
 		Ticket            string    `json:"ticket"`
 		RequestID         uuid.UUID `json:"request_id"`
@@ -43,23 +42,12 @@ func (h *Handler) ReserveUsage(w http.ResponseWriter, r *http.Request) {
 		respond(w, 401, map[string]string{"error": "access denied"})
 		return
 	}
-	var grant Grant
-	var err error
-	if in.Ticket == "" {
-		// Permit the previous edge protocol during a staged rollout.
-		grant, err = h.Store.Validate(r.Context(), in.Username, in.Password)
-	} else {
-		var id uuid.UUID
-		id, err = h.ticketCredential(in.Node, in.Ticket)
-		if err == nil {
-			grant, err = h.Store.ValidateTicket(r.Context(), id)
-		}
-	}
+	grant, err := h.Store.checkTicket(r.Context(), in.Node, in.TunnelID, in.Ticket)
 	if err != nil {
 		respond(w, 403, map[string]string{"error": "access denied"})
 		return
 	}
-	v, err := h.Store.reserve(r.Context(), in.Node, grant.CredentialID, in.Bytes, in.RequestID, in.RequireActivation)
+	v, err := h.Store.reserve(r.Context(), in.Node, grant.CredentialID, in.Bytes, in.RequestID, in.RequireActivation, grant.TunnelID, grant.SubscriptionID, in.Ticket)
 	if err != nil {
 		respond(w, 409, map[string]string{"error": "allowance unavailable"})
 		return

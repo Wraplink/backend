@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/google/uuid"
 	"io"
 	"net/http"
 	"strings"
@@ -14,7 +15,6 @@ type Handler struct {
 	Store      Store
 	NodeTokens map[string]string
 	Endpoints  []NodeEndpoint
-	TicketKey  string
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -79,28 +79,26 @@ func (h *Handler) Authenticate(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
-	if h.TicketKey != "" {
-		grant.Ticket = h.ticket(input.NodeID, grant.CredentialID)
+	grant, err = h.Store.issueTicket(r.Context(), input.NodeID, grant)
+	if err != nil {
+		deny()
+		return
 	}
 	respond(w, 200, grant)
 }
 
 func (h *Handler) Renew(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Node   string `json:"node_id"`
-		Ticket string `json:"ticket"`
+		Node     string    `json:"node_id"`
+		Ticket   string    `json:"ticket"`
+		TunnelID uuid.UUID `json:"tunnel_id"`
 	}
 	deny := func() { respond(w, 401, map[string]string{"error": "access denied"}) }
 	if !decodeUsage(w, r, &in) || !h.authorizedNode(r, in.Node) {
 		deny()
 		return
 	}
-	credential, err := h.ticketCredential(in.Node, in.Ticket)
-	if err != nil {
-		deny()
-		return
-	}
-	grant, err := h.Store.ValidateTicket(r.Context(), credential)
+	grant, err := h.Store.renewTicket(r.Context(), in.Node, in.TunnelID, in.Ticket)
 	if err != nil {
 		deny()
 		return

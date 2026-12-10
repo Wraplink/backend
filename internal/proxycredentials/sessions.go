@@ -30,7 +30,7 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
  FROM proxy_usage_reservations r JOIN proxy_credentials c ON c.id=r.credential_id
  JOIN user_subscriptions sub ON sub.id=r.subscription_id AND sub.user_id=c.user_id
  JOIN users u ON u.id=c.user_id
- WHERE r.node_id=$1 AND r.id=$8 AND ($7 OR (c.revoked_at IS NULL AND u.account_status='active' AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now() AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)))
+ WHERE r.node_id=$1 AND r.id=$8 AND (r.tunnel_id IS NULL OR r.tunnel_id::text=$2) AND ($7 OR (c.revoked_at IS NULL AND u.account_status='active' AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now() AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)))
  ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=now(),last_report_at=now(),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=COALESCE(network_sessions.disconnected_at,EXCLUDED.disconnected_at)
  WHERE network_sessions.mode='proxy' AND (network_sessions.state='online' OR ($7 AND network_sessions.state='disconnected'))
  AND network_sessions.proxy_credential_id=EXCLUDED.proxy_credential_id

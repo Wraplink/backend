@@ -125,7 +125,31 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
  if rows.Err()!=nil {writeJSONError(w,500,"cannot read domain policies");return}
  var revision int64
  if err:=h.db.QueryRow(r.Context(),"SELECT revision FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
- writeJSON(w,200,map[string]any{"revision":revision,"domains":policies,"total":total,"page":page,"pageSize":pageSize})
+	response := map[string]any{"revision": revision, "domains": policies, "total": total, "page": page, "pageSize": pageSize}
+	if !paginate {
+		blocks, err := h.db.Query(r.Context(), `SELECT domain,connection_modes FROM dns_managed_domains
+   WHERE enabled AND mode='BLOCK' ORDER BY domain`)
+		if err != nil {
+			writeJSONError(w, 500, "cannot list managed blocks")
+			return
+		}
+		defer blocks.Close()
+		managed := make([]DomainPolicy, 0)
+		for blocks.Next() {
+			p := DomainPolicy{Mode: "block"}
+			if err := blocks.Scan(&p.Domain, &p.ConnectionModes); err != nil || !validPolicy(p) {
+				writeJSONError(w, 500, "invalid managed block")
+				return
+			}
+			managed = append(managed, p)
+		}
+		if blocks.Err() != nil {
+			writeJSONError(w, 500, "cannot list managed blocks")
+			return
+		}
+		response["managed_blocks"] = managed
+	}
+	writeJSON(w, 200, response)
 }
 func (h *Handler) AdminPolicies(w http.ResponseWriter,r *http.Request){h.listPolicies(w,r,true)}
 func (h *Handler) SnapshotPolicies(w http.ResponseWriter,r *http.Request){

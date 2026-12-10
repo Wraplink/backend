@@ -2,6 +2,7 @@ package proxycredentials
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -62,10 +63,38 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Validate(ctx, credential.ID.String(), credential.Password); err != nil {
+	verifiedGrant, err := store.Validate(ctx, credential.ID.String(), credential.Password)
+	if err != nil {
 		t.Fatal(err)
 	}
+	verifyTunnelTickets(t, store, node, verifiedGrant)
 	if err := store.RegisterNode(ctx, node, "test", 32); err != nil {
+		t.Fatal(err)
+	}
+	// Distinct requests on distinct nodes compete for one subscription row.
+	allowances := make(chan Reservation, 16)
+	var contenders sync.WaitGroup
+	for i := range 16 {
+		contenders.Go(func() {
+			id := uuid.New()
+			r, err := store.Reserve(ctx, fmt.Sprintf("proxy-contender-%d", i), credential.ID, 100, id)
+			if err != nil && err.Error() != "quota exhausted" {
+				t.Error(err)
+			}
+			allowances <- r
+		})
+	}
+	contenders.Wait()
+	close(allowances)
+	var reserved int64
+	for r := range allowances {
+		reserved += r.Bytes
+	}
+	if reserved != 1024 {
+		t.Fatalf("concurrent nodes reserved %d bytes; want 1024", reserved)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM proxy_usage_reservations
+		WHERE subscription_id=$1 AND node_id LIKE 'proxy-contender-%'`, subscription); err != nil {
 		t.Fatal(err)
 	}
 	requestID := uuid.New()
@@ -87,7 +116,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 			t.Fatalf("unexpected retried reservation %+v", reservation)
 		}
 	}
-	other, err := store.reserve(ctx, "proxy-second-node", credential.ID, 768, uuid.New(), true)
+	other, err := store.reserve(ctx, "proxy-second-node", credential.ID, 768, uuid.New(), true, uuid.Nil, uuid.Nil, "")
 	if err != nil || other.Bytes != 256 {
 		t.Fatalf("remaining reservation %+v: %v", other, err)
 	}
@@ -104,7 +133,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if err := store.Activate(ctx, "proxy-second-node", other.ID); err == nil {
 		t.Fatal("expired reservation was activated")
 	}
-	recovered, err := store.reserve(ctx, node, credential.ID, 768, uuid.New(), true)
+	recovered, err := store.reserve(ctx, node, credential.ID, 768, uuid.New(), true, uuid.Nil, uuid.Nil, "")
 	if err != nil || recovered.Bytes != 256 {
 		t.Fatalf("expired unused allowance was not reclaimed: %+v, %v", recovered, err)
 	}
@@ -117,7 +146,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		}
 	}
 	expire(recovered.ID)
-	if _, err := store.reserve(ctx, node, credential.ID, 1, uuid.New(), true); err == nil {
+	if _, err := store.reserve(ctx, node, credential.ID, 1, uuid.New(), true, uuid.Nil, uuid.Nil, ""); err == nil {
 		t.Fatal("expired activated allowance was reused before reconciliation")
 	}
 	if err := store.Settle(ctx, node, recovered.ID, 0, 0); err != nil {

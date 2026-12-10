@@ -21,6 +21,7 @@ type Grant struct {
 	UserID         uuid.UUID `json:"user_id"`
 	CredentialID   uuid.UUID `json:"credential_id"`
 	SubscriptionID uuid.UUID `json:"subscription_id"`
+	TunnelID       uuid.UUID `json:"tunnel_id"`
 	Ticket         string    `json:"ticket,omitempty"`
 	Allowed        bool      `json:"allowed"`
 	ExpiresAt      time.Time `json:"expires_at"`
