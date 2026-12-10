@@ -141,6 +141,13 @@ func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
 			SELECT 1 FROM network_entitlements e JOIN user_subscriptions sub ON sub.id=e.subscription_id
 			JOIN users u ON u.id=sub.user_id WHERE e.id=proxy_usage_reservations.edge_entitlement_id
 			AND e.status='active' AND sub.status='active' AND sub.expires_at>clock_timestamp() AND u.account_status='active'))
+		AND (route_allocation_id IS NULL OR EXISTS (
+			SELECT 1 FROM network_allocations a
+			WHERE a.id=proxy_usage_reservations.route_allocation_id
+			AND a.generation=proxy_usage_reservations.route_allocation_generation
+			AND 'route:' || a.agent_id=$2 AND a.type='route' AND a.state='active'
+			AND a.expires_at>=proxy_usage_reservations.expires_at
+			AND a.expires_at>clock_timestamp() FOR SHARE))
 		AND (tunnel_id IS NULL OR EXISTS (SELECT 1 FROM proxy_tunnel_tickets t
 			WHERE t.tunnel_id=proxy_usage_reservations.tunnel_id AND t.node_id=$2 AND t.expires_at>clock_timestamp()))`, id, node)
 	if err != nil {
