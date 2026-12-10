@@ -18,6 +18,14 @@ import (
 type EdgeAllowanceHandler struct{ Store Store }
 
 func (h EdgeAllowanceHandler) Routes(action string) http.HandlerFunc {
+	return h.routes(action, false)
+}
+
+func (h EdgeAllowanceHandler) RouteBandwidth(action string) http.HandlerFunc {
+	return h.routes(action, true)
+}
+
+func (h EdgeAllowanceHandler) routes(action string, route bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repository := networksessions.Repository{DB: h.Store.DB}
 		agent, err := repository.AuthenticateAgent(r)
@@ -26,8 +34,12 @@ func (h EdgeAllowanceHandler) Routes(action string) http.HandlerFunc {
 			return
 		}
 		node := "sni:" + agent
+		if route {
+			node = "route:" + agent
+		}
 		var in struct {
 			ID       uuid.UUID `json:"id"`
+			AllocationID uuid.UUID `json:"allocation_id"`
 			ClientIP string    `json:"client_ip"`
 			Bytes    int64     `json:"bytes"`
 			Upload   int64     `json:"upload_bytes"`
@@ -37,10 +49,14 @@ func (h EdgeAllowanceHandler) Routes(action string) http.HandlerFunc {
 			respond(w, 400, map[string]string{"error": "invalid allowance request"})
 			return
 		}
+		if (route && action == "reserve") != (in.AllocationID != uuid.Nil) {
+			respond(w, 400, map[string]string{"error": "invalid allocation binding"})
+			return
+		}
 		switch action {
 		case "reserve":
 			var allowance Reservation
-			allowance, err = h.Store.reserveSNI(r.Context(), node, in.ID, in.ClientIP, in.Bytes)
+			allowance, err = h.Store.reserveEdge(r.Context(), node, in.ID, in.ClientIP, in.Bytes, in.AllocationID)
 			if err == nil {
 				respond(w, 201, allowance)
 				return
