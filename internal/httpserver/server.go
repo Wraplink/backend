@@ -306,6 +306,7 @@ func NewRouter(
 		r.Post("/network/ip-approvals", entitlementHandler.CreateIPApproval)
 		r.Post("/network/ip-approvals/confirm", entitlementHandler.ConfirmIPApproval)
 		r.Get("/network/saved-ips", entitlementHandler.GetSavedIPs)
+		r.Patch("/network/saved-ips", entitlementHandler.UpdateSavedIP)
 		r.Delete("/network/saved-ips", entitlementHandler.DeleteSavedIP)
 		r.Get("/usage", networkHandler.Usage)
 
