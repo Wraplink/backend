@@ -24,7 +24,8 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
 	if err != nil || ip.Zone() != "" || node == "" || v.SessionID == uuid.Nil || v.ReservationID == uuid.Nil || v.UploadBytes < 0 || v.DownloadBytes < 0 || v.ConnectedAt.IsZero() || v.ConnectedAt.After(time.Now()) {
 		return errors.New("invalid session report")
 	}
-	tag, err := s.DB.Exec(ctx, `INSERT INTO network_sessions(agent_id,agent_session_id,user_id,subscription_id,client_ip,mode,protocol,connected_at,last_activity_at,last_report_at,upload_bytes,download_bytes,state,disconnected_at,proxy_credential_id)
+	var reported int
+	err = s.DB.QueryRow(ctx, `WITH reported AS (INSERT INTO network_sessions(agent_id,agent_session_id,user_id,subscription_id,client_ip,mode,protocol,connected_at,last_activity_at,last_report_at,upload_bytes,download_bytes,state,disconnected_at,proxy_credential_id)
  SELECT r.node_id,$2,c.user_id,r.subscription_id,$3::inet,'proxy','tcp',$4,now(),now(),$5,$6,
  CASE WHEN $7 THEN 'disconnected' ELSE 'online' END,CASE WHEN $7 THEN now() ELSE NULL END,c.id
  FROM proxy_usage_reservations r JOIN proxy_credentials c ON c.id=r.credential_id
@@ -36,11 +37,16 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
  AND network_sessions.proxy_credential_id=EXCLUDED.proxy_credential_id
  AND network_sessions.user_id=EXCLUDED.user_id AND network_sessions.subscription_id=EXCLUDED.subscription_id
  AND network_sessions.client_ip=EXCLUDED.client_ip AND network_sessions.connected_at=EXCLUDED.connected_at
- AND network_sessions.upload_bytes<=EXCLUDED.upload_bytes AND network_sessions.download_bytes<=EXCLUDED.download_bytes`, node, v.SessionID.String(), ip.Unmap().String(), v.ConnectedAt, v.UploadBytes, v.DownloadBytes, v.Closed, v.ReservationID)
+ AND network_sessions.upload_bytes<=EXCLUDED.upload_bytes AND network_sessions.download_bytes<=EXCLUDED.download_bytes
+ RETURNING agent_session_id), revoked AS (
+ DELETE FROM proxy_tunnel_tickets t USING reported
+ WHERE $7 AND t.node_id=$1 AND t.tunnel_id::text=reported.agent_session_id
+ )
+ SELECT count(*) FROM reported`, node, v.SessionID.String(), ip.Unmap().String(), v.ConnectedAt, v.UploadBytes, v.DownloadBytes, v.Closed, v.ReservationID).Scan(&reported)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
+	if reported != 1 {
 		return errors.New("session report rejected")
 	}
 	return nil

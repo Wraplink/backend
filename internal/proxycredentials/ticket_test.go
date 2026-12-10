@@ -2,6 +2,7 @@ package proxycredentials
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -37,5 +38,23 @@ func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant) {
 	}
 	if _, err := s.checkTicket(ctx, node, next.TunnelID, next.Ticket); err == nil {
 		t.Fatal("expired ticket accepted")
+	}
+	closing, err := s.issueTicket(ctx, node, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := s.reserve(ctx, node, g.CredentialID, 1, uuid.New(), true, closing.TunnelID, g.SubscriptionID, closing.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := SessionReport{SessionID: closing.TunnelID, ReservationID: reservation.ID, ClientIP: "192.0.2.9", ConnectedAt: time.Now().UTC().Truncate(time.Microsecond), Closed: true}
+	if err = s.ReportSession(ctx, node, report); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.checkTicket(ctx, node, closing.TunnelID, closing.Ticket); err == nil {
+		t.Fatal("closed tunnel retained a usable ticket")
+	}
+	if err = s.Settle(ctx, node, reservation.ID, 0, 0); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -67,10 +67,10 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifyTunnelTickets(t, store, node, verifiedGrant)
 	if err := store.RegisterNode(ctx, node, "test", 32); err != nil {
 		t.Fatal(err)
 	}
+	verifyTunnelTickets(t, store, node, verifiedGrant)
 	ip := "198.18." + fmt.Sprint(user[0]) + "." + fmt.Sprint(user[1])
 	if _, err := db.Exec(ctx, `INSERT INTO network_entitlements(user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
 		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
