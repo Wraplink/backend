@@ -47,13 +47,13 @@ type DatabaseConfig struct {
 }
 
 type SecurityConfig struct {
-	JWTSecret           string        `yaml:"jwt-secret"`
-	AccessTokenTTL      time.Duration `yaml:"access-token-ttl"`
-	RefreshTokenTTL     time.Duration `yaml:"refresh-token-ttl"`
-	SecureCookies       bool          `yaml:"secure-cookies"`
-	BootstrapAdminEmail string `yaml:"-"`
-	BootstrapAdminPassword string `yaml:"-"`
-	RefreshCookieDomain string        `yaml:"refresh-cookie-domain"`
+	JWTSecret              string        `yaml:"jwt-secret"`
+	AccessTokenTTL         time.Duration `yaml:"access-token-ttl"`
+	RefreshTokenTTL        time.Duration `yaml:"refresh-token-ttl"`
+	SecureCookies          bool          `yaml:"secure-cookies"`
+	BootstrapAdminEmail    string        `yaml:"-"`
+	BootstrapAdminPassword string        `yaml:"-"`
+	RefreshCookieDomain    string        `yaml:"refresh-cookie-domain"`
 }
 
 type PaymentsConfig struct {
@@ -61,13 +61,21 @@ type PaymentsConfig struct {
 }
 
 type NetworkConfig struct {
-	UsageIngestKey          string             `yaml:"usage-ingest-key"`
-	ControlSyncKey          string             `yaml:"control-sync-key"`
-	DNSControlURL           string             `yaml:"dns-control-url"`
-	DNSControlToken         string             `yaml:"dns-control-token"`
-	ControlNodeOfflineAfter time.Duration      `yaml:"control-node-offline-after"`
-	DNSServers              []string           `yaml:"dns-servers"`
-	Proxy                   NetworkProxyConfig `yaml:"proxy"`
+	UsageIngestKey          string                   `yaml:"usage-ingest-key"`
+	ControlSyncKey          string                   `yaml:"control-sync-key"`
+	DNSControlURL           string                   `yaml:"dns-control-url"`
+	DNSControlToken         string                   `yaml:"dns-control-token"`
+	ControlNodeOfflineAfter time.Duration            `yaml:"control-node-offline-after"`
+	DNSServers              []string                 `yaml:"dns-servers"`
+	Proxy                   NetworkProxyConfig       `yaml:"proxy"`
+	ProxyNodes              []NetworkProxyNodeConfig `yaml:"proxy-nodes"`
+}
+
+type NetworkProxyNodeConfig struct {
+	ID        string `yaml:"id"`
+	Host      string `yaml:"host"`
+	SOCKSPort int    `yaml:"socks-port"`
+	HTTPSPort int    `yaml:"https-port"`
 }
 
 type NetworkProxyConfig struct {
@@ -112,14 +120,14 @@ func validate(cfg Config) error {
 		return errors.New("bootstrap administrator email and password must be configured together")
 	}
 	if cfg.Security.BootstrapAdminEmail != "" {
-        parsed, err := mail.ParseAddress(cfg.Security.BootstrapAdminEmail)
-        if err != nil || parsed.Address != cfg.Security.BootstrapAdminEmail || len(cfg.Security.BootstrapAdminEmail) > 254 {
-            return errors.New("bootstrap administrator requires a valid email")
-        }
-        if len(cfg.Security.BootstrapAdminPassword) < 16 || len(cfg.Security.BootstrapAdminPassword) > 1024 {
-            return errors.New("bootstrap administrator password must be 16-1024 characters")
-        }
-    }
+		parsed, err := mail.ParseAddress(cfg.Security.BootstrapAdminEmail)
+		if err != nil || parsed.Address != cfg.Security.BootstrapAdminEmail || len(cfg.Security.BootstrapAdminEmail) > 254 {
+			return errors.New("bootstrap administrator requires a valid email")
+		}
+		if len(cfg.Security.BootstrapAdminPassword) < 16 || len(cfg.Security.BootstrapAdminPassword) > 1024 {
+			return errors.New("bootstrap administrator password must be 16-1024 characters")
+		}
+	}
 
 	if strings.TrimSpace(cfg.App.FrontendURL) == "" {
 		return errors.New("app.frontend-url is required")

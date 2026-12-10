@@ -1,0 +1,2 @@
+ALTER TABLE proxy_usage_reservations DROP CONSTRAINT proxy_usage_route_binding_check;
+ALTER TABLE proxy_usage_reservations DROP COLUMN route_allocation_generation, DROP COLUMN route_allocation_id;

@@ -67,7 +67,7 @@ func (r *Repository) submitDisconnect(ctx context.Context, sessionID, actorID uu
 	err = r.DB.QueryRow(ctx, `
  INSERT INTO network_disconnect_commands(network_session_id,agent_id,actor_user_id,reason,idempotency_key,requested_by_owner)
  SELECT id,agent_id,$2,$3,$4,$5 FROM network_sessions s
- WHERE id=$1 AND (NOT $5::boolean OR (s.user_id=$2 AND `+activeSessionPredicate+`)) AND state='online' AND mode='sni' AND protocol='tcp'
+ WHERE id=$1 AND (NOT $5::boolean OR (s.user_id=$2 AND `+activeSessionPredicate+`)) AND state='online' AND mode IN ('sni','proxy') AND protocol='tcp'
  AND last_report_at >= now() - interval '2 minutes'
  ON CONFLICT(actor_user_id,idempotency_key)
  DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key
@@ -105,8 +105,8 @@ func (r *Repository) PendingForAgent(ctx context.Context, agentID string, limit 
  SELECT c.id,c.network_session_id,s.agent_session_id,c.agent_id,c.actor_user_id,c.reason,c.idempotency_key,c.state,c.created_at,c.updated_at,c.acknowledged_at,c.error_code
  FROM network_disconnect_commands c
  JOIN network_sessions s ON s.id=c.network_session_id AND s.agent_id=c.agent_id
- WHERE c.agent_id=$1 AND c.state='pending' AND s.state='online'
- AND s.mode='sni' AND s.protocol='tcp'
+ WHERE c.agent_id=$1 AND c.state='pending' AND (s.state='online' OR (s.mode='proxy' AND s.state='disconnected'))
+ AND s.mode IN ('sni','proxy') AND s.protocol='tcp'
  AND s.last_report_at >= now() - interval '2 minutes'
  AND c.created_at >= now() - interval '2 minutes'
  ORDER BY c.created_at,c.id LIMIT $2`, agentID, limit)
@@ -170,9 +170,8 @@ func (r *Repository) Acknowledge(ctx context.Context, agentID string, commandID 
 		return err
 	}
 	if outcome == CommandSucceeded {
-		// Only a still-active, exact session can be marked disconnected.
-		// A stale acknowledgement must not claim success after the session changed.
-		tag, updateErr := tx.Exec(ctx, `UPDATE network_sessions SET state='disconnected',disconnected_at=now() WHERE id=$1 AND agent_id=$2 AND state='online' AND mode='sni' AND protocol='tcp'`, sessionID, agentID)
+		// A Proxy relay can record its final counters before acknowledging the command.
+		tag, updateErr := tx.Exec(ctx, `UPDATE network_sessions SET state='disconnected',disconnected_at=COALESCE(disconnected_at,now()) WHERE id=$1 AND agent_id=$2 AND (state='online' OR (mode='proxy' AND state='disconnected')) AND mode IN ('sni','proxy') AND protocol='tcp'`, sessionID, agentID)
 		if updateErr != nil {
 			return updateErr
 		}

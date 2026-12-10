@@ -6,33 +6,35 @@ import (
 	"backend/internal/config"
 	"backend/internal/dashboard"
 	"backend/internal/database"
+	"backend/internal/dnsdomains"
 	"backend/internal/dnsregistry"
- "backend/internal/dnsdomains"
 	"backend/internal/email"
- "backend/internal/emailnotifications"
+	"backend/internal/emailnotifications"
 	"backend/internal/httpserver"
 	"backend/internal/networkaccess"
- "backend/internal/networksessions"
- "backend/internal/requestcontext"
- "github.com/google/uuid"
- "backend/internal/routeinventory"
 	"backend/internal/networkentitlement"
+	"backend/internal/networksessions"
+	"backend/internal/notifications"
 	"backend/internal/payments"
 	"backend/internal/plans"
+	"backend/internal/proxycredentials"
+	"backend/internal/requestcontext"
+	"backend/internal/routeinventory"
 	"backend/internal/security"
+	"backend/internal/slackreport"
 	"backend/internal/subscriptions"
- "backend/internal/support"
- "backend/internal/slackreport"
- "backend/internal/notifications"
+	"backend/internal/support"
 	"backend/internal/user"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
+	"github.com/google/uuid"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
- "strconv"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -60,7 +62,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
- go slackreport.Run(ctx, db, logger)
+	go slackreport.Run(ctx, db, logger)
 
 	if err := bootstrap.EnsureDefaultAdmin(ctx, db, logger); err != nil {
 		logger.Error("failed to bootstrap administrator", "error", err)
@@ -73,26 +75,26 @@ func main() {
 	}
 
 	// Remove abandoned, unverified registrations in small transactions.
-    // Fail closed if unexpected foreign keys prevent deletion; never cascade.
-    go func() {
-        ticker := time.NewTicker(time.Hour)
-        defer ticker.Stop()
-        for {
-            select {
-            case <-ctx.Done():
-                return
-            case <-ticker.C:
-                cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-                count, err := auth.CleanupPendingRegistrations(cleanupCtx, db, 7*24*time.Hour)
-                cancel()
-                if err != nil {
-                    logger.Warn("pending registration cleanup failed", "error", err)
-                } else if count > 0 {
-                    logger.Info("expired pending registrations removed", "count", count)
-                }
-            }
-        }
-    }()
+	// Fail closed if unexpected foreign keys prevent deletion; never cascade.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				count, err := auth.CleanupPendingRegistrations(cleanupCtx, db, 7*24*time.Hour)
+				cancel()
+				if err != nil {
+					logger.Warn("pending registration cleanup failed", "error", err)
+				} else if count > 0 {
+					logger.Info("expired pending registrations removed", "count", count)
+				}
+			}
+		}
+	}()
 
 	// Retry route allocation independently of agent heartbeats. A transient
 	// upstream DNS failure must not leave an otherwise healthy route waiting
@@ -126,50 +128,65 @@ func main() {
 	}
 
 	var emailSender email.Sender
- if strings.TrimSpace(os.Getenv("SMTP_HOST")) != "" {
-  port := 587
-  if raw:=os.Getenv("SMTP_PORT");raw!="" {
-   parsed,err:=strconv.Atoi(raw)
-   if err!=nil {logger.Error("invalid SMTP_PORT");os.Exit(1)}
-   port=parsed
-  }
-  sender,err:=email.NewSMTPSender(email.SMTPConfig{
-   Host:os.Getenv("SMTP_HOST"),Port:port,
-   Username:os.Getenv("SMTP_USERNAME"),Password:os.Getenv("SMTP_PASSWORD"),
-   From:os.Getenv("SMTP_FROM"),FrontendURL:cfg.App.FrontendURL,
-   AllowPlaintextInternal: os.Getenv("SMTP_ALLOW_PLAINTEXT_INTERNAL")=="true",
-  })
-  if err!=nil {logger.Error("invalid SMTP configuration","error",err);os.Exit(1)}
-  emailSender=sender
- } else if strings.EqualFold(cfg.App.Environment,"production") {
-  logger.Error("SMTP_HOST must be configured in production; refusing to log email verification tokens")
-  os.Exit(1)
- } else {
-  emailSender=email.NewLogSender(logger,cfg.App.FrontendURL)
- }
+	if strings.TrimSpace(os.Getenv("SMTP_HOST")) != "" {
+		port := 587
+		if raw := os.Getenv("SMTP_PORT"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil {
+				logger.Error("invalid SMTP_PORT")
+				os.Exit(1)
+			}
+			port = parsed
+		}
+		sender, err := email.NewSMTPSender(email.SMTPConfig{
+			Host: os.Getenv("SMTP_HOST"), Port: port,
+			Username: os.Getenv("SMTP_USERNAME"), Password: os.Getenv("SMTP_PASSWORD"),
+			From: os.Getenv("SMTP_FROM"), FrontendURL: cfg.App.FrontendURL,
+			AllowPlaintextInternal: os.Getenv("SMTP_ALLOW_PLAINTEXT_INTERNAL") == "true",
+		})
+		if err != nil {
+			logger.Error("invalid SMTP configuration", "error", err)
+			os.Exit(1)
+		}
+		emailSender = sender
+	} else if strings.EqualFold(cfg.App.Environment, "production") {
+		logger.Error("SMTP_HOST must be configured in production; refusing to log email verification tokens")
+		os.Exit(1)
+	} else {
+		emailSender = email.NewLogSender(logger, cfg.App.FrontendURL)
+	}
 
- // Optional user notification delivery is separate from authentication mail.
- var emailAdmin *emailnotifications.AdminHandler
- if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
-  transport,ok:=emailSender.(emailnotifications.Transport)
-  if !ok {logger.Error("email notifications require SMTP transport");os.Exit(1)}
-  interval:=time.Minute
-  if raw:=os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_SCAN_INTERVAL");raw!="" {
-   parsed,parseErr:=time.ParseDuration(raw)
-   if parseErr!=nil||parsed<10*time.Second {logger.Error("invalid email notification scan interval");os.Exit(1)}
-   interval=parsed
-  }
-  store:=emailnotifications.Store{DB:db}
-  migrationCtx,cancelMigration:=context.WithTimeout(ctx,30*time.Second)
-  migrationErr:=store.Migrate(migrationCtx)
-  cancelMigration()
-  if migrationErr!=nil {logger.Error("email notification migration failed","error",migrationErr);os.Exit(1)}
-  emailAdmin=&emailnotifications.AdminHandler{Store:store,Transport:transport}
-  notificationCtx,cancelNotifications:=context.WithCancel(ctx)
-  waitNotifications:=emailnotifications.Start(notificationCtx,store,emailnotifications.SubscriptionSender{Store:store,Transport:transport,FrontendURL:cfg.App.FrontendURL},interval,logger)
-  defer func(){cancelNotifications();waitNotifications()}()
-  logger.Info("email notification services started","scan_interval",interval)
- }
+	// Optional user notification delivery is separate from authentication mail.
+	var emailAdmin *emailnotifications.AdminHandler
+	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED") == "true" {
+		transport, ok := emailSender.(emailnotifications.Transport)
+		if !ok {
+			logger.Error("email notifications require SMTP transport")
+			os.Exit(1)
+		}
+		interval := time.Minute
+		if raw := os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_SCAN_INTERVAL"); raw != "" {
+			parsed, parseErr := time.ParseDuration(raw)
+			if parseErr != nil || parsed < 10*time.Second {
+				logger.Error("invalid email notification scan interval")
+				os.Exit(1)
+			}
+			interval = parsed
+		}
+		store := emailnotifications.Store{DB: db}
+		migrationCtx, cancelMigration := context.WithTimeout(ctx, 30*time.Second)
+		migrationErr := store.Migrate(migrationCtx)
+		cancelMigration()
+		if migrationErr != nil {
+			logger.Error("email notification migration failed", "error", migrationErr)
+			os.Exit(1)
+		}
+		emailAdmin = &emailnotifications.AdminHandler{Store: store, Transport: transport}
+		notificationCtx, cancelNotifications := context.WithCancel(ctx)
+		waitNotifications := emailnotifications.Start(notificationCtx, store, emailnotifications.SubscriptionSender{Store: store, Transport: transport, FrontendURL: cfg.App.FrontendURL}, interval, logger)
+		defer func() { cancelNotifications(); waitNotifications() }()
+		logger.Info("email notification services started", "scan_interval", interval)
+	}
 
 	// Repositories.
 	plansRepository := plans.NewRepository(db)
@@ -232,10 +249,14 @@ func main() {
 	// Handlers.
 	plansHandler := plans.NewHandler(plansRepository, logger)
 	subscriptionsHandler := subscriptions.NewHandler(subscriptionsService)
- supportHandler := support.NewHandler(db)
- notificationsHandler := notifications.NewHandler(db)
+	supportHandler := support.NewHandler(db)
+	notificationsHandler := notifications.NewHandler(db)
 	paymentsHandler := payments.NewHandler(paymentsService)
- if mailer,ok:=emailSender.(interface { SendDiscountEmail(context.Context,string,string,string) error });ok { paymentsHandler.SetDiscountMailer(mailer) }
+	if mailer, ok := emailSender.(interface {
+		SendDiscountEmail(context.Context, string, string, string) error
+	}); ok {
+		paymentsHandler.SetDiscountMailer(mailer)
+	}
 	depositHandler := payments.NewDepositHandler(
 		paymentsService,
 		cfg.Payments.DevSettlementKey,
@@ -252,13 +273,13 @@ func main() {
 		dnsControlStore,
 		cfg.Network.ControlSyncKey,
 		cfg.Network.ControlNodeOfflineAfter,
-        db,
+		db,
 	)
 	dnsRegistryHandler.SetRouteDNSControl(cfg.Network.DNSControlURL, cfg.Network.DNSControlToken)
 	go dnsRegistryHandler.RunSharedAllocationWorker(ctx)
-	routeInventoryHandler := routeinventory.Handler{DB:db,ControlKey:cfg.Network.ControlSyncKey,OfflineAfter:cfg.Network.ControlNodeOfflineAfter,DNSControlURL:cfg.Network.DNSControlURL,DNSControlToken:cfg.Network.DNSControlToken}
-	dnsDomainsHandler := &dnsdomains.Handler{Store:dnsdomains.Store{DB:db},ControlKey:cfg.Network.ControlSyncKey}
- loginHandler := auth.NewLoginHandler(loginService, cfg.App.Environment == "production")
+	routeInventoryHandler := routeinventory.Handler{DB: db, ControlKey: cfg.Network.ControlSyncKey, OfflineAfter: cfg.Network.ControlNodeOfflineAfter, DNSControlURL: cfg.Network.DNSControlURL, DNSControlToken: cfg.Network.DNSControlToken}
+	dnsDomainsHandler := &dnsdomains.Handler{Store: dnsdomains.Store{DB: db}, ControlKey: cfg.Network.ControlSyncKey}
+	loginHandler := auth.NewLoginHandler(loginService, cfg.App.Environment == "production")
 	googleHandler := auth.NewGoogleAuthHandler(db, loginService, logger, cfg.App.FrontendURL,
 		os.Getenv("GOOGLE_OAUTH_CLIENT_ID"), os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET"),
 		os.Getenv("GOOGLE_OAUTH_REDIRECT_URI"), cfg.App.Environment == "production")
@@ -282,10 +303,10 @@ func main() {
 		return ip.String()
 	})
 	registrationRateLimitMiddleware := func(next http.Handler) http.Handler {
-        return registrationGlobalLimiter.Middleware(func(*http.Request) string { return "global" })(
-            registrationIPMiddleware(next),
-        )
-    }
+		return registrationGlobalLimiter.Middleware(func(*http.Request) string { return "global" })(
+			registrationIPMiddleware(next),
+		)
+	}
 	resendVerificationRateLimitMiddleware := resendVerificationRateLimiter.Middleware(func(r *http.Request) string {
 		ip := trustedProxy.ClientIP(r)
 		if ip == nil {
@@ -305,19 +326,51 @@ func main() {
 	requireAuthMiddleware := authMiddleware.Middleware
 
 	onlineRepository, err := networksessions.NewRepository(db)
- if err != nil { logger.Error("failed to initialize network sessions", "error",err);os.Exit(1) }
- go onlineRepository.RunObservations(ctx, logger)
- onlineHandler := &networksessions.AdminHandler{Repository:onlineRepository,HeartbeatTTL:45*time.Second,ActorID:func(r *http.Request)(uuid.UUID,error){
-  id,ok:=requestcontext.UserID(r.Context())
-  if !ok {return uuid.Nil,errors.New("administrator identity missing")}
-  return id,nil
- }}
+	if err != nil {
+		logger.Error("failed to initialize network sessions", "error", err)
+		os.Exit(1)
+	}
+	go onlineRepository.RunObservations(ctx, logger)
+	onlineHandler := &networksessions.AdminHandler{Repository: onlineRepository, HeartbeatTTL: 45 * time.Second, ActorID: func(r *http.Request) (uuid.UUID, error) {
+		id, ok := requestcontext.UserID(r.Context())
+		if !ok {
+			return uuid.Nil, errors.New("administrator identity missing")
+		}
+		return id, nil
+	}}
 
+	var proxyHandler *proxycredentials.Handler
+	if os.Getenv("WRAPLINK_PROXY_ENABLED") == "true" {
+		tokens := map[string]string{}
+		if err := json.Unmarshal([]byte(os.Getenv("WRAPLINK_PROXY_NODE_TOKENS")), &tokens); err != nil || len(tokens) == 0 {
+			logger.Error("invalid proxy node configuration")
+			os.Exit(1)
+		}
+		seen := map[string]bool{}
+		for id, token := range tokens {
+			if strings.TrimSpace(id) == "" || len(token) < 32 || seen[token] {
+				logger.Error("invalid or duplicate proxy node token")
+				os.Exit(1)
+			}
+			seen[token] = true
+		}
+		endpoints := make([]proxycredentials.NodeEndpoint, 0, len(cfg.Network.ProxyNodes))
+		advertised := make(map[string]bool, len(cfg.Network.ProxyNodes))
+		for _, node := range cfg.Network.ProxyNodes {
+			if _, ok := tokens[node.ID]; !ok || advertised[node.ID] || node.Host == "" || strings.ContainsAny(node.Host, " /@?#") || node.SOCKSPort < 1 || node.SOCKSPort > 65535 || node.HTTPSPort < 1 || node.HTTPSPort > 65535 || node.SOCKSPort == node.HTTPSPort {
+				logger.Error("invalid advertised proxy node")
+				os.Exit(1)
+			}
+			advertised[node.ID] = true
+			endpoints = append(endpoints, proxycredentials.NodeEndpoint{ID: node.ID, Host: node.Host, SOCKSPort: node.SOCKSPort, HTTPSPort: node.HTTPSPort})
+		}
+		proxyHandler = &proxycredentials.Handler{Store: proxycredentials.Store{DB: db}, NodeTokens: tokens, Endpoints: endpoints}
+	}
 	router := httpserver.NewRouter(
 		plansHandler,
-        supportHandler,
-        slackreport.NewAlertHandler(db),
-        notificationsHandler,
+		supportHandler,
+		slackreport.NewAlertHandler(db),
+		notificationsHandler,
 		subscriptionsHandler,
 		paymentsHandler,
 		depositHandler,
@@ -325,8 +378,8 @@ func main() {
 		dashboardHandler,
 		entitlementHandler,
 		dnsRegistryHandler,
-        routeInventoryHandler,
-        dnsDomainsHandler,
+		routeInventoryHandler,
+		dnsDomainsHandler,
 		registerHandler,
 		loginHandler,
 		googleHandler,
@@ -341,15 +394,16 @@ func main() {
 		sessionManagementHandler,
 		revokeOthersHandler,
 		registrationRateLimitMiddleware,
-        security.TurnstileMiddleware(trustedProxy),
+		security.TurnstileMiddleware(trustedProxy),
 		resendVerificationRateLimitMiddleware,
 		requireAuthMiddleware,
 		passwordResetRateLimitMiddleware,
 		cors,
 		logger,
-        emailAdmin,
-        onlineHandler,
-        &networksessions.AgentHandler{Repository:onlineRepository},
+		proxyHandler,
+		emailAdmin,
+		onlineHandler,
+		&networksessions.AgentHandler{Repository: onlineRepository},
 	)
 
 	server := &http.Server{

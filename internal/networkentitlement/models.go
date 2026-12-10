@@ -21,11 +21,12 @@ type ConnectionMode string
 const (
 	ConnectionModeGaming    ConnectionMode = "gaming"
 	ConnectionModeDeveloper ConnectionMode = "developer"
+ ConnectionModeProxy ConnectionMode = "proxy"
 )
 
 func (m ConnectionMode) Valid() bool {
 	switch m {
-	case ConnectionModeGaming, ConnectionModeDeveloper:
+	case ConnectionModeGaming, ConnectionModeDeveloper, ConnectionModeProxy:
 		return true
 	default:
 		return false
