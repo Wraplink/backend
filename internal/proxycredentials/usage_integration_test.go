@@ -83,7 +83,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if _, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 1); err == nil {
 		t.Fatal("exhausted limited subscription acquired an edge allowance")
 	}
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true WHERE id=$1", subscription); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)
 	}
 	uncapped, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 8)
@@ -93,7 +93,7 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if err := store.Settle(ctx, "sni:fixture", uncapped.ID, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=false,used_bytes=0 WHERE id=$1", subscription); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=false,data_limit_bytes=1024,used_bytes=0 WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)
 	}
 	// Distinct requests on distinct nodes compete for one subscription row.
