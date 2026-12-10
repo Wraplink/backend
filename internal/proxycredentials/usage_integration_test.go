@@ -138,6 +138,14 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if err := db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&used); err != nil || used != 2173 {
 		t.Fatalf("charged %d bytes after unlimited usage: %v", used, err)
 	}
+	var reports, upload, download int64
+	if err := db.QueryRow(ctx, `SELECT count(*),sum(upload_bytes)::bigint,sum(download_bytes)::bigint
+		FROM traffic_usage_reports WHERE subscription_id=$1 AND source='proxy'`, subscription).Scan(&reports, &upload, &download); err != nil {
+		t.Fatal(err)
+	}
+	if reports != 2 || upload != 1124 || download != 1049 {
+		t.Fatalf("unexpected shared usage ledger: %d reports, %d uploaded, %d downloaded", reports, upload, download)
+	}
 	if err := store.Revoke(ctx, user); err != nil {
 		t.Fatal(err)
 	}

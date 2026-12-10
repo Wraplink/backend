@@ -121,12 +121,20 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 		}
 		return errors.New("conflicting settlement")
 	}
-	tag, err := tx.Exec(ctx, "UPDATE user_subscriptions SET used_bytes=used_bytes+$2 WHERE id=$1", sub, upload+download)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return errors.New("subscription accounting failed")
+	if total := upload + download; total > 0 {
+		var user uuid.UUID
+		err = tx.QueryRow(ctx, `UPDATE user_subscriptions
+			SET used_bytes=used_bytes+$2, updated_at=now()
+			WHERE id=$1 AND used_bytes <= 9223372036854775807 - $2
+			RETURNING user_id`, sub, total).Scan(&user)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO traffic_usage_reports
+			(report_id, subscription_id, user_id, source, upload_bytes, download_bytes, reported_at)
+			VALUES ($1,$2,$3,'proxy',$4,$5,now())`, "proxy:"+id.String(), sub, user, upload, download); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(ctx, "UPDATE proxy_usage_reservations SET upload_bytes=$2,download_bytes=$3,settled_at=now() WHERE id=$1", id, upload, download); err != nil {
 		return err
