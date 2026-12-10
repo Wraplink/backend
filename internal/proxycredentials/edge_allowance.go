@@ -69,6 +69,11 @@ func (s Store) reserveSNI(ctx context.Context, node string, id uuid.UUID, ip str
 // Full Route callers must additionally validate their allocation before use.
 func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip string, requested int64, allocation uuid.UUID) (Reservation, error) {
 	var out Reservation
+	var generation *int64
+	var allocationID *uuid.UUID
+	if strings.HasPrefix(node, "route:") != (allocation != uuid.Nil) {
+		return out, errors.New("invalid route binding")
+	}
 	address, err := netip.ParseAddr(ip)
 	if err != nil || address.Zone() != "" || requested <= 0 || requested > MaxReservationBytes || id == uuid.Nil {
 		return out, errors.New("invalid edge allowance")
@@ -105,12 +110,15 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 	// Keep the allocation lock until the reservation transaction completes.
 	if allocation != uuid.Nil {
 		var expiry time.Time
-		err = tx.QueryRow(ctx, `SELECT expires_at FROM network_allocations
+		var gen int64
+		err = tx.QueryRow(ctx, `SELECT expires_at,generation FROM network_allocations
 			WHERE id=$1 AND agent_id=$2 AND type='route' AND state='active'
-			AND expires_at>clock_timestamp() FOR SHARE`, allocation, strings.TrimPrefix(node, "route:")).Scan(&expiry)
+			AND expires_at>clock_timestamp() FOR SHARE`, allocation, strings.TrimPrefix(node, "route:")).Scan(&expiry,&gen)
 		if err != nil {
 			return Reservation{}, err
 		}
+		allocationID = &allocation
+		generation = &gen
 		if expiry.Before(out.ExpiresAt) {
 			out.ExpiresAt = expiry
 		}
@@ -118,9 +126,9 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 	out.ID = id
 	var hasExisting bool
 	var same, usable bool
-	err = tx.QueryRow(ctx, `SELECT node_id=$2 AND edge_entitlement_id=$3 AND requested_bytes=$4,
+	err = tx.QueryRow(ctx, `SELECT node_id=$2 AND edge_entitlement_id=$3 AND requested_bytes=$4 AND route_allocation_id IS NOT DISTINCT FROM $5::uuid AND route_allocation_generation IS NOT DISTINCT FROM $6::bigint,
 		settled_at IS NULL AND expires_at>clock_timestamp(),reserved_bytes,expires_at,unlimited
-		FROM proxy_usage_reservations WHERE id=$1`, id, node, entitlement, requested).
+		FROM proxy_usage_reservations WHERE id=$1`, id, node, entitlement, requested, allocationID, generation).
 		Scan(&same, &usable, &out.Bytes, &out.ExpiresAt, &out.Unlimited)
 	if err == nil {
 		hasExisting = true
@@ -138,8 +146,8 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 		return Reservation{}, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations
-		(id,node_id,edge_entitlement_id,subscription_id,reserved_bytes,requested_bytes,expires_at,unlimited,activated)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,false)`, id, node, entitlement, out.SubscriptionID, out.Bytes, requested, out.ExpiresAt, out.Unlimited)
+		(id,node_id,edge_entitlement_id,subscription_id,reserved_bytes,requested_bytes,expires_at,unlimited,activated,route_allocation_id,route_allocation_generation)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,$9,$10)`, id, node, entitlement, out.SubscriptionID, out.Bytes, requested, out.ExpiresAt, out.Unlimited, allocationID, generation)
 	if err != nil {
 		return Reservation{}, err
 	}
