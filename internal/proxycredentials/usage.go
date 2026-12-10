@@ -21,6 +21,10 @@ type Reservation struct {
 
 // Reserve tracks outstanding limited-plan allowances separately from actual usage.
 func (s Store) Reserve(ctx context.Context, node string, credential uuid.UUID, requested int64, requestID uuid.UUID) (Reservation, error) {
+	return s.reserve(ctx, node, credential, requested, requestID, false)
+}
+
+func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, requested int64, requestID uuid.UUID, requireActivation bool) (Reservation, error) {
 	var out Reservation
 	if node == "" || credential == uuid.Nil || requested <= 0 || requested > MaxReservationBytes {
 		return out, errors.New("invalid reservation")
@@ -72,7 +76,8 @@ func (s Store) Reserve(ctx context.Context, node string, credential uuid.UUID, r
 	out.Unlimited = unlimited
 	if !unlimited {
 		var held int64
-		if err = tx.QueryRow(ctx, "SELECT COALESCE(SUM(reserved_bytes),0)::bigint FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL AND NOT unlimited", out.SubscriptionID).Scan(&held); err != nil {
+
+		if err = tx.QueryRow(ctx, "SELECT COALESCE(SUM(reserved_bytes),0)::bigint FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL AND NOT unlimited AND (activated OR expires_at>statement_timestamp())", out.SubscriptionID).Scan(&held); err != nil {
 			return Reservation{}, err
 		}
 		remaining -= held
@@ -85,13 +90,39 @@ func (s Store) Reserve(ctx context.Context, node string, credential uuid.UUID, r
 		return Reservation{}, errors.New("quota exhausted")
 	}
 	out.ID = requestID
-	if _, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at,unlimited,requested_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, out.ID, node, credential, out.SubscriptionID, out.Bytes, out.ExpiresAt, out.Unlimited, requested); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at,unlimited,requested_bytes,activated) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, out.ID, node, credential, out.SubscriptionID, out.Bytes, out.ExpiresAt, out.Unlimited, requested, !requireActivation); err != nil {
 		return Reservation{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return Reservation{}, err
 	}
 	return out, nil
+}
+
+// Activate is idempotent while the reservation is usable. The edge must have
+// a successful activation response before forwarding any bytes.
+func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var sub uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT sub.id FROM proxy_usage_reservations r
+		JOIN user_subscriptions sub ON sub.id=r.subscription_id WHERE r.id=$1 AND r.node_id=$2
+		FOR UPDATE OF sub`, id, node).Scan(&sub)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE proxy_usage_reservations SET activated=true
+		WHERE id=$1 AND node_id=$2 AND settled_at IS NULL AND expires_at>clock_timestamp()`, id, node)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("reservation unavailable")
+	}
+	return tx.Commit(ctx)
 }
 
 // Settle is final and idempotent for identical counters. It remains available
@@ -106,13 +137,18 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 	}
 	defer tx.Rollback(ctx)
 	var sub uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT sub.id FROM proxy_usage_reservations r
+		JOIN user_subscriptions sub ON sub.id=r.subscription_id WHERE r.id=$1 AND r.node_id=$2
+		FOR UPDATE OF sub`, id, node).Scan(&sub); err != nil {
+		return err
+	}
 	var reserved, oldUp, oldDown int64
-	var settled bool
-	err = tx.QueryRow(ctx, `SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node).Scan(&sub, &reserved, &oldUp, &oldDown, &settled)
+	var settled, activated bool
+	err = tx.QueryRow(ctx, `SELECT subscription_id,reserved_bytes,upload_bytes,download_bytes,settled_at IS NOT NULL,activated FROM proxy_usage_reservations WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node).Scan(&sub, &reserved, &oldUp, &oldDown, &settled, &activated)
 	if err != nil {
 		return err
 	}
-	if upload > reserved || download > reserved-upload {
+	if upload > reserved || download > reserved-upload || (!activated && (upload != 0 || download != 0)) {
 		return errors.New("allowance exceeded")
 	}
 	if settled {

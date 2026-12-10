@@ -87,10 +87,43 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 			t.Fatalf("unexpected retried reservation %+v", reservation)
 		}
 	}
-	other, err := store.Reserve(ctx, "proxy-second-node", credential.ID, 768, uuid.New())
+	other, err := store.reserve(ctx, "proxy-second-node", credential.ID, 768, uuid.New(), true)
 	if err != nil || other.Bytes != 256 {
 		t.Fatalf("remaining reservation %+v: %v", other, err)
 	}
+	if err := store.Settle(ctx, "proxy-second-node", other.ID, 1, 0); err == nil {
+		t.Fatal("unactivated reservation accepted billable usage")
+	}
+	expire := func(id uuid.UUID) {
+		t.Helper()
+		if _, err := db.Exec(ctx, "UPDATE proxy_usage_reservations SET expires_at=now()-interval '1 second' WHERE id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire(other.ID)
+	if err := store.Activate(ctx, "proxy-second-node", other.ID); err == nil {
+		t.Fatal("expired reservation was activated")
+	}
+	recovered, err := store.reserve(ctx, node, credential.ID, 768, uuid.New(), true)
+	if err != nil || recovered.Bytes != 256 {
+		t.Fatalf("expired unused allowance was not reclaimed: %+v, %v", recovered, err)
+	}
+	if err := store.Activate(ctx, "proxy-second-node", recovered.ID); err == nil {
+		t.Fatal("other node activated reservation")
+	}
+	for range 2 {
+		if err := store.Activate(ctx, node, recovered.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire(recovered.ID)
+	if _, err := store.reserve(ctx, node, credential.ID, 1, uuid.New(), true); err == nil {
+		t.Fatal("expired activated allowance was reused before reconciliation")
+	}
+	if err := store.Settle(ctx, node, recovered.ID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+
 	session := SessionReport{SessionID: uuid.New(), ReservationID: requestID, ClientIP: "192.0.2.3",
 		ConnectedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	if err := store.ReportSession(ctx, node, session); err != nil {

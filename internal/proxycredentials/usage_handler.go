@@ -27,12 +27,13 @@ func decodeUsage(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 func (h *Handler) ReserveUsage(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Node      string    `json:"node_id"`
-		Username  string    `json:"username"`
-		Password  string    `json:"password"`
-		Bytes     int64     `json:"bytes"`
-		Ticket    string    `json:"ticket"`
-		RequestID uuid.UUID `json:"request_id"`
+		Node              string    `json:"node_id"`
+		Username          string    `json:"username"`
+		Password          string    `json:"password"`
+		Bytes             int64     `json:"bytes"`
+		Ticket            string    `json:"ticket"`
+		RequestID         uuid.UUID `json:"request_id"`
+		RequireActivation bool      `json:"require_activation"`
 	}
 	if !decodeUsage(w, r, &in) {
 		respond(w, 400, map[string]string{"error": "invalid request"})
@@ -58,7 +59,7 @@ func (h *Handler) ReserveUsage(w http.ResponseWriter, r *http.Request) {
 		respond(w, 403, map[string]string{"error": "access denied"})
 		return
 	}
-	v, err := h.Store.Reserve(r.Context(), in.Node, grant.CredentialID, in.Bytes, in.RequestID)
+	v, err := h.Store.reserve(r.Context(), in.Node, grant.CredentialID, in.Bytes, in.RequestID, in.RequireActivation)
 	if err != nil {
 		respond(w, 409, map[string]string{"error": "allowance unavailable"})
 		return
@@ -82,6 +83,27 @@ func (h *Handler) SettleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Store.Settle(r.Context(), in.Node, in.ID, in.Upload, in.Download); err != nil {
 		respond(w, 409, map[string]string{"error": "settlement rejected"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(204)
+}
+
+func (h *Handler) ActivateUsage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Node string    `json:"node_id"`
+		ID   uuid.UUID `json:"reservation_id"`
+	}
+	if !decodeUsage(w, r, &in) || in.ID == uuid.Nil {
+		respond(w, 400, map[string]string{"error": "invalid request"})
+		return
+	}
+	if !h.authorizedNode(r, in.Node) {
+		respond(w, 401, map[string]string{"error": "access denied"})
+		return
+	}
+	if err := h.Store.Activate(r.Context(), in.Node, in.ID); err != nil {
+		respond(w, 409, map[string]string{"error": "activation rejected"})
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

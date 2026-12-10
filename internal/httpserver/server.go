@@ -95,6 +95,7 @@ func NewRouter(
 		r.With(requireAuthMiddleware).Get("/api/v1/me/proxy/nodes", proxyHandler.Nodes)
 		r.Post("/api/v1/internal/network/proxy/renew", proxyHandler.Renew)
 		r.Post("/api/v1/internal/network/proxy/usage/reserve", proxyHandler.ReserveUsage)
+		r.Post("/api/v1/internal/network/proxy/usage/activate", proxyHandler.ActivateUsage)
 		r.Post("/api/v1/internal/network/proxy/usage/settle", proxyHandler.SettleUsage)
 		r.Post("/api/v1/internal/network/proxy/nodes/register", proxyHandler.RegisterNode)
 		r.Post("/api/v1/internal/network/proxy/sessions/report", proxyHandler.ReportSession)
