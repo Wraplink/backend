@@ -128,6 +128,21 @@ func TestSavedIPLifecyclePostgres(t *testing.T) {
 
 	assertHistory(userID, second, first)
 	assertHistory(otherID)
+	call(h.UpdateSavedIP, otherID, http.MethodPatch, "/", `{"ip":"`+second+`","name":"Unauthorized"}`, first, http.StatusNotFound)
+	call(h.UpdateSavedIP, userID, http.MethodPatch, "/", `{"ip":"`+second+`","name":"خانه","description":"Gaming network"}`, first, http.StatusNoContent)
+	call(h.UpdateSavedIP, userID, http.MethodPatch, "/", `{"ip":"`+second+`","name":"`+strings.Repeat("x", 51)+`"}`, first, http.StatusBadRequest)
+	call(h.UpdateSavedIP, userID, http.MethodPatch, "/", `{"ip":"`+second+`","description":"Updated"}`, first, http.StatusNoContent)
+	call(h.Activate, userID, http.MethodPost, "/", "", second, http.StatusOK)
+	metadataResponse := call(h.GetSavedIPs, userID, http.MethodGet, "/", "", first, http.StatusOK)
+	var metadata struct {
+		Networks []savedNetwork `json:"networks"`
+	}
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.Networks) != 2 || metadata.Networks[0] != (savedNetwork{IP: second, Name: "خانه", Description: "Updated"}) {
+		t.Fatalf("unexpected saved network metadata: %+v", metadata.Networks)
+	}
 	call(h.DeleteSavedIP, otherID, http.MethodDelete, "/?clientIp="+second, "", first, http.StatusNoContent)
 	assertHistory(userID, second, first)
 	call(h.DeleteSavedIP, userID, http.MethodDelete, "/?clientIp="+second, "", first, http.StatusNoContent)
