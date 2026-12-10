@@ -76,26 +76,6 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
 		t.Fatal(err)
 	}
-	// Exhausted limited subscriptions cannot acquire edge allowances.
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET used_bytes=data_limit_bytes WHERE id=$1", subscription); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 1); err == nil {
-		t.Fatal("exhausted limited subscription acquired an edge allowance")
-	}
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id=$1", subscription); err != nil {
-		t.Fatal(err)
-	}
-	uncapped, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 8)
-	if err != nil || !uncapped.Unlimited || uncapped.Bytes != 8 {
-		t.Fatalf("unlimited edge allowance %+v: %v", uncapped, err)
-	}
-	if err := store.Settle(ctx, "sni:fixture", uncapped.ID, 0, 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=false,data_limit_bytes=1024,used_bytes=0 WHERE id=$1", subscription); err != nil {
-		t.Fatal(err)
-	}
 	// Distinct requests on distinct nodes compete for one subscription row.
 	allowances := make(chan Reservation, 16)
 	var contenders sync.WaitGroup
@@ -227,6 +207,16 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	var used int64
 	if err := db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&used); err != nil || used != 125 {
 		t.Fatalf("charged %d bytes: %v", used, err)
+	}
+	// Exercise exhaustion only after the active entitlement concurrency tests.
+	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET used_bytes=data_limit_bytes WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 1); err == nil {
+		t.Fatal("exhausted limited subscription acquired an edge allowance")
+	}
+	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET used_bytes=125 WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)
