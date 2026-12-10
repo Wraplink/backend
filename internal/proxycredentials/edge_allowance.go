@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"strings"
+	"time"
 
 	"backend/internal/networksessions"
 	"github.com/google/uuid"
@@ -60,12 +62,12 @@ func (h EdgeAllowanceHandler) Routes(action string) http.HandlerFunc {
 }
 
 func (s Store) reserveSNI(ctx context.Context, node string, id uuid.UUID, ip string, requested int64) (Reservation, error) {
-	return s.reserveEdge(ctx, node, id, ip, requested)
+	return s.reserveEdge(ctx, node, id, ip, requested, uuid.Nil)
 }
 
 // reserveEdge is the common entitlement-backed reservation path.
 // Full Route callers must additionally validate their allocation before use.
-func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip string, requested int64) (Reservation, error) {
+func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip string, requested int64, allocation uuid.UUID) (Reservation, error) {
 	var out Reservation
 	address, err := netip.ParseAddr(ip)
 	if err != nil || address.Zone() != "" || requested <= 0 || requested > MaxReservationBytes || id == uuid.Nil {
@@ -98,6 +100,20 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 	FOR UPDATE OF sub`, address.Unmap().String()).Scan(&entitlement, &out.SubscriptionID, &out.Unlimited, &remaining, &out.ExpiresAt)
 	if err != nil {
 		return Reservation{}, err
+	}
+	// Route reservations must be tied to a live allocation owned by this node.
+	// Keep the allocation lock until the reservation transaction completes.
+	if allocation != uuid.Nil {
+		var expiry time.Time
+		err = tx.QueryRow(ctx, `SELECT expires_at FROM network_allocations
+			WHERE id=$1 AND agent_id=$2 AND type='route' AND state='active'
+			AND expires_at>clock_timestamp() FOR SHARE`, allocation, strings.TrimPrefix(node, "route:")).Scan(&expiry)
+		if err != nil {
+			return Reservation{}, err
+		}
+		if expiry.Before(out.ExpiresAt) {
+			out.ExpiresAt = expiry
+		}
 	}
 	out.ID = id
 	var hasExisting bool
