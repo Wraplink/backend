@@ -67,7 +67,7 @@ func (h EdgeAllowanceHandler) routes(action string, route bool) http.HandlerFunc
 			err = h.Store.Settle(r.Context(), node, in.ID, in.Upload, in.Download)
 		case "reconciled":
 			var complete bool
-			complete, err = h.Store.edgeReconciled(r.Context(), node, in.ID)
+			complete, err = h.Store.settlementReconciled(r.Context(), node, in.ID)
 			if err == nil {
 				respond(w, 200, map[string]bool{"reconciled": complete})
 				return

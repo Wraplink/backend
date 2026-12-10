@@ -48,8 +48,8 @@ func (s Store) reconcile(ctx context.Context, actor, id uuid.UUID, up, down int6
 	return s.settle(ctx, node, id, up, down, actor, evidence)
 }
 
-// edgeReconciled only acknowledges an operator settlement for this node.
-func (s Store) edgeReconciled(ctx context.Context, node string, id uuid.UUID) (bool, error) {
+// settlementReconciled only acknowledges an operator settlement for this node.
+func (s Store) settlementReconciled(ctx context.Context, node string, id uuid.UUID) (bool, error) {
 	var reconciled bool
 	err := s.DB.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM proxy_usage_reservations
@@ -57,4 +57,26 @@ func (s Store) edgeReconciled(ctx context.Context, node string, id uuid.UUID) (b
 		AND settled_at IS NOT NULL AND reconciled_by IS NOT NULL
 	)`, id, node).Scan(&reconciled)
 	return reconciled, err
+}
+
+func (h *Handler) ReconciledUsage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Node string    `json:"node_id"`
+		ID   uuid.UUID `json:"reservation_id"`
+	}
+	if !decodeUsage(w, r, &in) || in.ID == uuid.Nil {
+		respond(w, 400, map[string]string{"error": "invalid reconciliation request"})
+		return
+	}
+	if !h.authorizedNode(r, in.Node) {
+		respond(w, 401, map[string]string{"error": "access denied"})
+		return
+	}
+	complete, err := h.Store.settlementReconciled(r.Context(), in.Node, in.ID)
+	if err != nil {
+		respond(w, 503, map[string]string{"error": "reconciliation status unavailable"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, 200, map[string]bool{"reconciled": complete})
 }

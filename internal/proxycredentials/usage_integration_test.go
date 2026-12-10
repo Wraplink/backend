@@ -394,7 +394,7 @@ func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uui
 	if err = s.Activate(ctx, routeNode, uncertain.ID); err != nil {
 		t.Fatalf("activate uncertain route: %v", err)
 	}
-	if ok, err := s.edgeReconciled(ctx, routeNode, uncertain.ID); err != nil || ok {
+	if ok, err := s.settlementReconciled(ctx, routeNode, uncertain.ID); err != nil || ok {
 		t.Fatalf("unsettled reservation acknowledged: %t %v", ok, err)
 	}
 	if _, err = s.DB.Exec(ctx, "UPDATE proxy_usage_reservations SET expires_at=now()-interval '1 second' WHERE id=$1", uncertain.ID); err != nil {
@@ -409,13 +409,13 @@ func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uui
 			t.Fatalf("reconcile uncertain route: %v", err)
 		}
 	}
-	if ok, err := s.edgeReconciled(ctx, routeNode, uncertain.ID); err != nil || !ok {
+	if ok, err := s.settlementReconciled(ctx, routeNode, uncertain.ID); err != nil || !ok {
 		t.Fatalf("audited settlement not acknowledged: %t %v", ok, err)
 	}
-	if ok, err := s.edgeReconciled(ctx, routeNode+"-other", uncertain.ID); err != nil || ok {
+	if ok, err := s.settlementReconciled(ctx, routeNode+"-other", uncertain.ID); err != nil || ok {
 		t.Fatalf("other node received settlement receipt: %t %v", ok, err)
 	}
-	if ok, err := s.edgeReconciled(ctx, routeNode, r.ID); err != nil || ok {
+	if ok, err := s.settlementReconciled(ctx, routeNode, r.ID); err != nil || ok {
 		t.Fatalf("ordinary settlement received operator receipt: %t %v", ok, err)
 	}
 	var measured int64
