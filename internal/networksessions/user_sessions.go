@@ -18,6 +18,7 @@ type activeSession struct {
 	ID               uuid.UUID  `json:"id"`
 	AgentID          string     `json:"agentId"`
 	Region           string     `json:"region,omitempty"`
+	Mode             string     `json:"mode"`
 	Protocol         string     `json:"protocol"`
 	ClientIP         string     `json:"clientIp"`
 	ConnectedAt      time.Time  `json:"connectedAt"`
@@ -33,9 +34,9 @@ const activeSessionLimit = 100
 
 func (r *Repository) userSessions(ctx context.Context, owner uuid.UUID) ([]activeSession, error) {
 	rows, err := r.DB.Query(ctx, `
-		SELECT s.id, s.agent_id, a.region, s.protocol, host(s.client_ip),
+		SELECT s.id, s.agent_id, a.region, s.mode, s.protocol, host(s.client_ip),
 			s.connected_at, s.last_report_at, s.state, s.upload_bytes, s.download_bytes,
-			s.mode='sni' AND s.protocol='tcp', c.id
+			s.mode IN ('sni','proxy') AND s.protocol='tcp', c.id
 		FROM network_sessions s
 		JOIN network_agent_health a ON a.id=s.agent_id
 		LEFT JOIN network_disconnect_commands c ON c.network_session_id=s.id AND c.state='pending'
@@ -50,7 +51,7 @@ func (r *Repository) userSessions(ctx context.Context, owner uuid.UUID) ([]activ
 	items := make([]activeSession, 0)
 	for rows.Next() {
 		var s activeSession
-		if err := rows.Scan(&s.ID, &s.AgentID, &s.Region, &s.Protocol, &s.ClientIP, &s.ConnectedAt,
+		if err := rows.Scan(&s.ID, &s.AgentID, &s.Region, &s.Mode, &s.Protocol, &s.ClientIP, &s.ConnectedAt,
 			&s.LastHeartbeat, &s.Status, &s.UploadBytes, &s.DownloadBytes, &s.CanDisconnect, &s.PendingCommandID); err != nil {
 			return nil, err
 		}

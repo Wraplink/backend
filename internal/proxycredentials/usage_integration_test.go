@@ -1,0 +1,147 @@
+package proxycredentials
+
+import (
+	"context"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"backend/internal/networksessions"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := Store{DB: db}
+	code := "proxy-test-" + uuid.NewString()
+	node := "proxy-" + uuid.NewString()
+	var user, plan, subscription uuid.UUID
+	if err := db.QueryRow(ctx, `INSERT INTO users(email,full_name,account_status,email_verified) VALUES($1,'Proxy integration','active',true) RETURNING id`, code+"@example.invalid").Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, cleanup := range []struct {
+			sql string
+			arg any
+		}{
+			{"DELETE FROM network_disconnect_commands WHERE agent_id=$1", node},
+			{"DELETE FROM network_sessions WHERE agent_id=$1", node},
+			{"DELETE FROM network_agent_health WHERE id=$1", node},
+			{"DELETE FROM user_subscriptions WHERE user_id=$1", user},
+			{"DELETE FROM users WHERE id=$1", user},
+			{"DELETE FROM plans WHERE id=$1", plan},
+		} {
+			if _, err := db.Exec(ctx, cleanup.sql, cleanup.arg); err != nil {
+				t.Errorf("fixture cleanup: %v", err)
+			}
+		}
+	}()
+	if err := db.QueryRow(ctx, `INSERT INTO plans(code,name,price_minor,currency,duration_days,data_limit_bytes)
+		VALUES($1,'Proxy integration',0,'USD',1,1024) RETURNING id`, code).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `INSERT INTO user_subscriptions(user_id,plan_id,plan_code,plan_name,price_minor,currency,
+		duration_days,data_limit_bytes,status,starts_at,expires_at)
+		VALUES($1,$2,$3,'Proxy integration',0,'USD',1,1024,'active',now()-interval '1 minute',now()+interval '1 day')
+		RETURNING id`, user, plan, code).Scan(&subscription); err != nil {
+		t.Fatal(err)
+	}
+	credential, err := store.Rotate(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Validate(ctx, credential.ID.String(), credential.Password); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RegisterNode(ctx, node, "test", 32); err != nil {
+		t.Fatal(err)
+	}
+	requestID := uuid.New()
+	out := make(chan Reservation, 8)
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			reservation, err := store.Reserve(ctx, node, credential.ID, 768, requestID)
+			if err != nil {
+				t.Error(err)
+			}
+			out <- reservation
+		})
+	}
+	workers.Wait()
+	close(out)
+	for reservation := range out {
+		if reservation.ID != requestID || reservation.Bytes != 768 {
+			t.Fatalf("unexpected retried reservation %+v", reservation)
+		}
+	}
+	other, err := store.Reserve(ctx, node, credential.ID, 768, uuid.New())
+	if err != nil || other.Bytes != 256 {
+		t.Fatalf("remaining reservation %+v: %v", other, err)
+	}
+	session := SessionReport{SessionID: uuid.New(), ReservationID: requestID, ClientIP: "192.0.2.3",
+		ConnectedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	if err := store.ReportSession(ctx, node, session); err != nil {
+		t.Fatal(err)
+	}
+	var sessionID uuid.UUID
+	if err := db.QueryRow(ctx, "SELECT id FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2", node, session.SessionID.String()).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	repository := networksessions.Repository{DB: db}
+	cmd, err := repository.SubmitDisconnect(ctx, sessionID, user, "test targeted disconnect", uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.UploadBytes, session.DownloadBytes, session.Closed = 100, 25, true
+	if err := store.ReportSession(ctx, node, session); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := repository.PendingForAgent(ctx, node, 10)
+	if err != nil || len(pending) != 1 || pending[0].ID != cmd.ID {
+		t.Fatalf("pending command after final presence report: %+v, %v", pending, err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := repository.Acknowledge(ctx, node, cmd.ID, networksessions.CommandSucceeded, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Settle(ctx, node, requestID, 100, 25); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var used int64
+	if err := db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&used); err != nil || used != 125 {
+		t.Fatalf("charged %d bytes: %v", used, err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id=$1", subscription); err != nil {
+		t.Fatal(err)
+	}
+	unlimited, err := store.Reserve(ctx, node, credential.ID, 2048, uuid.New())
+	if err != nil || !unlimited.Unlimited || unlimited.Bytes != 2048 {
+		t.Fatalf("unlimited reservation %+v: %v", unlimited, err)
+	}
+	if err := store.Settle(ctx, node, unlimited.ID, 1024, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&used); err != nil || used != 2173 {
+		t.Fatalf("charged %d bytes after unlimited usage: %v", used, err)
+	}
+	if err := store.Revoke(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Validate(ctx, credential.ID.String(), credential.Password); err == nil {
+		t.Fatal("revoked credential was accepted")
+	}
+}

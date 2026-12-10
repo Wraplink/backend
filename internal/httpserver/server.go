@@ -2,36 +2,36 @@ package httpserver
 
 import (
 	"backend/internal/auth"
- "backend/internal/proxycredentials"
 	"backend/internal/dashboard"
+	"backend/internal/dnsdomains"
 	"backend/internal/dnsregistry"
- "backend/internal/dnsdomains"
+	"backend/internal/emailnotifications"
 	"backend/internal/networkaccess"
- "backend/internal/networksessions"
- "backend/internal/routeinventory"
 	"backend/internal/networkentitlement"
+	"backend/internal/networksessions"
+	"backend/internal/notifications"
 	"backend/internal/payments"
 	"backend/internal/plans"
+	"backend/internal/proxycredentials"
+	"backend/internal/routeinventory"
 	"backend/internal/security"
+	"backend/internal/slackreport"
 	"backend/internal/subscriptions"
- "backend/internal/support"
- "backend/internal/slackreport"
- "backend/internal/notifications"
- "backend/internal/emailnotifications"
+	"backend/internal/support"
 	"backend/internal/user"
 	"log/slog"
 	"net/http"
 	"os"
- "time"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
 
 func NewRouter(
 	plansHandler *plans.Handler,
- supportHandler *support.Handler,
- alertHandler *slackreport.AlertHandler,
- notificationsHandler *notifications.Handler,
+	supportHandler *support.Handler,
+	alertHandler *slackreport.AlertHandler,
+	notificationsHandler *notifications.Handler,
 	subscriptionsHandler *subscriptions.Handler,
 	paymentsHandler *payments.Handler,
 	depositHandler *payments.DepositHandler,
@@ -39,8 +39,8 @@ func NewRouter(
 	dashboardHandler *dashboard.Handler,
 	entitlementHandler *networkentitlement.Handler,
 	dnsRegistryHandler *dnsregistry.Handler,
- routeInventoryHandler routeinventory.Handler,
- dnsDomainsHandler *dnsdomains.Handler,
+	routeInventoryHandler routeinventory.Handler,
+	dnsDomainsHandler *dnsdomains.Handler,
 	registerHandler *auth.RegisterHandler,
 	loginHandler *auth.LoginHandler,
 	googleHandler *auth.GoogleAuthHandler,
@@ -55,26 +55,30 @@ func NewRouter(
 	sessionManagementHandler *auth.SessionManagementHandler,
 	revokeOthersHandler *auth.RevokeOthersHandler,
 	registrationRateLimitMiddleware func(http.Handler) http.Handler,
-    captchaMiddleware func(http.Handler) http.Handler,
+	captchaMiddleware func(http.Handler) http.Handler,
 	resendVerificationRateLimitMiddleware func(http.Handler) http.Handler,
 	requireAuthMiddleware func(http.Handler) http.Handler,
 	passwordResetRateLimitMiddleware func(http.Handler) http.Handler,
 	cors *security.CORS,
 	logger *slog.Logger,
- extras ...any,
+	extras ...any,
 ) http.Handler {
- var proxyHandler *proxycredentials.Handler
- var emailAdmin *emailnotifications.AdminHandler
- var onlineHandler *networksessions.AdminHandler
- var agentHandler *networksessions.AgentHandler
- for _,extra:=range extras {
-  switch h:=extra.(type) {
-  case *proxycredentials.Handler: proxyHandler=h
-  case *emailnotifications.AdminHandler: emailAdmin=h
-  case *networksessions.AdminHandler: onlineHandler=h
-  case *networksessions.AgentHandler: agentHandler=h
-  }
- }
+	var proxyHandler *proxycredentials.Handler
+	var emailAdmin *emailnotifications.AdminHandler
+	var onlineHandler *networksessions.AdminHandler
+	var agentHandler *networksessions.AgentHandler
+	for _, extra := range extras {
+		switch h := extra.(type) {
+		case *proxycredentials.Handler:
+			proxyHandler = h
+		case *emailnotifications.AdminHandler:
+			emailAdmin = h
+		case *networksessions.AdminHandler:
+			onlineHandler = h
+		case *networksessions.AgentHandler:
+			agentHandler = h
+		}
+	}
 	r := chi.NewRouter()
 
 	r.Use(security.RequestID)
@@ -82,22 +86,26 @@ func NewRouter(
 	r.Use(security.RequestLogger(logger))
 	r.Use(cors.Middleware)
 	r.Use(security.SecurityHeaders)
- if proxyHandler!=nil {
-  limiter:=security.NewRateLimiter(600,time.Minute)
-  userLimiter:=security.NewRateLimiter(10,time.Minute)
-  r.With(limiter.Middleware(func(*http.Request)string{return "proxy-auth"})).Post("/api/v1/internal/network/proxy/authenticate",proxyHandler.Authenticate)
-  r.With(requireAuthMiddleware,userLimiter.Middleware(func(*http.Request)string{return "proxy-credentials"})).Post("/api/v1/me/proxy/credentials",proxyHandler.Rotate)
-  r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials",proxyHandler.Revoke)
-  r.Post("/api/v1/internal/network/proxy/usage/reserve",proxyHandler.ReserveUsage)
-  r.Post("/api/v1/internal/network/proxy/usage/settle",proxyHandler.SettleUsage)
-  r.Post("/api/v1/internal/network/proxy/nodes/register",proxyHandler.RegisterNode)
-  r.Post("/api/v1/internal/network/proxy/sessions/report",proxyHandler.ReportSession)
-  r.Post("/api/v1/internal/network/proxy/sessions/commands",proxyHandler.Commands)
-  r.Post("/api/v1/internal/network/proxy/sessions/ack",proxyHandler.Acknowledge)
- }
+	if proxyHandler != nil {
+		limiter := security.NewRateLimiter(600, time.Minute)
+		userLimiter := security.NewRateLimiter(10, time.Minute)
+		r.With(limiter.Middleware(func(*http.Request) string { return "proxy-auth" })).Post("/api/v1/internal/network/proxy/authenticate", proxyHandler.Authenticate)
+		r.With(requireAuthMiddleware, userLimiter.Middleware(func(*http.Request) string { return "proxy-credentials" })).Post("/api/v1/me/proxy/credentials", proxyHandler.Rotate)
+		r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials", proxyHandler.Revoke)
+		r.With(requireAuthMiddleware).Get("/api/v1/me/proxy/nodes", proxyHandler.Nodes)
+		r.Post("/api/v1/internal/network/proxy/renew", proxyHandler.Renew)
+		r.Post("/api/v1/internal/network/proxy/usage/reserve", proxyHandler.ReserveUsage)
+		r.Post("/api/v1/internal/network/proxy/usage/settle", proxyHandler.SettleUsage)
+		r.Post("/api/v1/internal/network/proxy/nodes/register", proxyHandler.RegisterNode)
+		r.Post("/api/v1/internal/network/proxy/sessions/report", proxyHandler.ReportSession)
+		r.Post("/api/v1/internal/network/proxy/sessions/commands", proxyHandler.Commands)
+		r.Post("/api/v1/internal/network/proxy/sessions/ack", proxyHandler.Acknowledge)
+	}
 
-	if alertHandler.Enabled() {r.Post("/api/v1/internal/alerts",alertHandler.Ingest)}
- r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
+	if alertHandler.Enabled() {
+		r.Post("/api/v1/internal/alerts", alertHandler.Ingest)
+	}
+	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -108,9 +116,26 @@ func NewRouter(
 	r.Get("/api/v1/payment-methods", paymentsHandler.ListPaymentMethods)
 	r.Get("/api/v1/plans", plansHandler.List)
 	r.Get("/api/v1/plans/{code}", plansHandler.Get)
- if emailAdmin!=nil {r.Route("/api/v1/admin/email-notifications",func(r chi.Router){r.Use(requireAuthMiddleware,paymentsHandler.SectionMiddleware(payments.PermissionEmailNotifications));emailAdmin.Routes(r)})}
- if emailAdmin!=nil {r.Route("/api/v1/me/email-notifications",func(r chi.Router){r.Use(requireAuthMiddleware);r.Get("/preferences",emailAdmin.Preferences);r.Patch("/preferences/{code}",emailAdmin.SetPreference)})}
- r.Route("/api/v1/admin/plans",func(r chi.Router){r.Use(requireAuthMiddleware);r.Use(paymentsHandler.SectionMiddleware(payments.PermissionPlans));r.Get("/",plansHandler.AdminList);r.Put("/",plansHandler.AdminSave);r.Delete("/{code}",plansHandler.AdminRetire)})
+	if emailAdmin != nil {
+		r.Route("/api/v1/admin/email-notifications", func(r chi.Router) {
+			r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionEmailNotifications))
+			emailAdmin.Routes(r)
+		})
+	}
+	if emailAdmin != nil {
+		r.Route("/api/v1/me/email-notifications", func(r chi.Router) {
+			r.Use(requireAuthMiddleware)
+			r.Get("/preferences", emailAdmin.Preferences)
+			r.Patch("/preferences/{code}", emailAdmin.SetPreference)
+		})
+	}
+	r.Route("/api/v1/admin/plans", func(r chi.Router) {
+		r.Use(requireAuthMiddleware)
+		r.Use(paymentsHandler.SectionMiddleware(payments.PermissionPlans))
+		r.Get("/", plansHandler.AdminList)
+		r.Put("/", plansHandler.AdminSave)
+		r.Delete("/{code}", plansHandler.AdminRetire)
+	})
 
 	if depositHandler.DevelopmentSettlementEnabled() {
 		r.Post("/api/v1/dev/deposits/{depositID}/settle", depositHandler.SettleDevelopment)
@@ -135,7 +160,7 @@ func NewRouter(
 		r.Get("/api/v1/internal/network/sessions/commands", agentHandler.Commands)
 		r.Post("/api/v1/internal/network/sessions/commands/{commandID}/ack", agentHandler.Acknowledge)
 	}
- if dnsRegistryHandler.Enabled() {
+	if dnsRegistryHandler.Enabled() {
 		r.Post(
 			"/api/v1/internal/network/dns-controls/register",
 			dnsRegistryHandler.Register,
@@ -145,121 +170,121 @@ func NewRouter(
 			dnsRegistryHandler.List,
 		)
 		r.Get("/api/v1/internal/network/domains", dnsRegistryHandler.SnapshotPolicies)
-        r.Post("/api/v1/internal/network/agents/register", dnsRegistryHandler.RegisterAgent)
-        r.Post("/api/v1/internal/network/agents/heartbeat", dnsRegistryHandler.HeartbeatAgent)
-        r.Get("/api/v1/internal/network/agents/snapshot", dnsRegistryHandler.AgentSnapshot)
-        if dnsRegistryHandler.SharedAllocationsEnabled() {
-            r.Get("/api/v1/internal/network/allocations/snapshot", dnsRegistryHandler.SharedAllocationSnapshot)
-            r.Post("/api/v1/internal/network/allocations/poll", dnsRegistryHandler.SharedAllocationPoll)
-            r.Post("/api/v1/internal/network/allocations/report", dnsRegistryHandler.SharedAllocationReport)
-            r.Post("/api/v1/internal/network/allocations/heartbeat", dnsRegistryHandler.SharedAllocationHeartbeat)
-        }
-        r.Post("/api/v1/internal/network/route-agent-ips",routeInventoryHandler.RegisterInventory)
-        r.Post("/api/v1/internal/network/route-assignments/report",routeInventoryHandler.ReportAssignment)
-        r.Post("/api/v1/internal/network/agents/forwarding-health",routeInventoryHandler.ReportForwardingHealth)
- r.Get("/api/v1/internal/network/managed-domains",dnsDomainsHandler.Snapshot)
-        r.Post("/api/v1/internal/network/dns-queries/batch", dnsRegistryHandler.IngestDNSQueries)
+		r.Post("/api/v1/internal/network/agents/register", dnsRegistryHandler.RegisterAgent)
+		r.Post("/api/v1/internal/network/agents/heartbeat", dnsRegistryHandler.HeartbeatAgent)
+		r.Get("/api/v1/internal/network/agents/snapshot", dnsRegistryHandler.AgentSnapshot)
+		if dnsRegistryHandler.SharedAllocationsEnabled() {
+			r.Get("/api/v1/internal/network/allocations/snapshot", dnsRegistryHandler.SharedAllocationSnapshot)
+			r.Post("/api/v1/internal/network/allocations/poll", dnsRegistryHandler.SharedAllocationPoll)
+			r.Post("/api/v1/internal/network/allocations/report", dnsRegistryHandler.SharedAllocationReport)
+			r.Post("/api/v1/internal/network/allocations/heartbeat", dnsRegistryHandler.SharedAllocationHeartbeat)
+		}
+		r.Post("/api/v1/internal/network/route-agent-ips", routeInventoryHandler.RegisterInventory)
+		r.Post("/api/v1/internal/network/route-assignments/report", routeInventoryHandler.ReportAssignment)
+		r.Post("/api/v1/internal/network/agents/forwarding-health", routeInventoryHandler.ReportForwardingHealth)
+		r.Get("/api/v1/internal/network/managed-domains", dnsDomainsHandler.Snapshot)
+		r.Post("/api/v1/internal/network/dns-queries/batch", dnsRegistryHandler.IngestDNSQueries)
 	}
 
-	r.Route("/api/v1/admin/dns/domains",func(r chi.Router){
- r.Use(requireAuthMiddleware)
- r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
- dnsDomainsHandler.Routes(r)
- })
- r.Route("/api/v1/admin/network", func(r chi.Router) {
-        r.Use(requireAuthMiddleware)
-        monitor := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor))
-        manage := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkManage))
-        monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
-        manage.Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
-        monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
-        monitor.Get("/dns-queries",dnsRegistryHandler.AdminDNSQueries)
-        manage.Delete("/dns-queries",dnsRegistryHandler.AdminClearDNSQueries)
-        monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
-        if onlineHandler!=nil {
-          online:=onlineHandler
-          monitor.Get("/sessions",online.ListSessions)
-          manage.Post("/sessions/{sessionID}/disconnect",online.Disconnect)
-          manage.Get("/disconnect-commands/{commandID}",online.CommandStatus)
-        }
-        manage.Delete("/nodes/{type}/{id}", dnsRegistryHandler.AdminRemoveNode)
-        r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor, payments.PermissionDomainPolicies)).Get("/route-agent-ips",routeInventoryHandler.AdminInventory)
-        r.Group(func(r chi.Router) {
-            r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
-		r.Get("/domains", dnsRegistryHandler.AdminPolicies)
-		r.Put("/domains", dnsRegistryHandler.PutPolicy)
-		r.Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
-        })
-    })
+	r.Route("/api/v1/admin/dns/domains", func(r chi.Router) {
+		r.Use(requireAuthMiddleware)
+		r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
+		dnsDomainsHandler.Routes(r)
+	})
+	r.Route("/api/v1/admin/network", func(r chi.Router) {
+		r.Use(requireAuthMiddleware)
+		monitor := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor))
+		manage := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkManage))
+		monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
+		manage.Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
+		monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
+		monitor.Get("/dns-queries", dnsRegistryHandler.AdminDNSQueries)
+		manage.Delete("/dns-queries", dnsRegistryHandler.AdminClearDNSQueries)
+		monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
+		if onlineHandler != nil {
+			online := onlineHandler
+			monitor.Get("/sessions", online.ListSessions)
+			manage.Post("/sessions/{sessionID}/disconnect", online.Disconnect)
+			manage.Get("/disconnect-commands/{commandID}", online.CommandStatus)
+		}
+		manage.Delete("/nodes/{type}/{id}", dnsRegistryHandler.AdminRemoveNode)
+		r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor, payments.PermissionDomainPolicies)).Get("/route-agent-ips", routeInventoryHandler.AdminInventory)
+		r.Group(func(r chi.Router) {
+			r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
+			r.Get("/domains", dnsRegistryHandler.AdminPolicies)
+			r.Put("/domains", dnsRegistryHandler.PutPolicy)
+			r.Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
+		})
+	})
 
-    r.Route("/api/v1/admin/starter-policies",func(r chi.Router){
-        r.Use(requireAuthMiddleware)
-        r.Use(paymentsHandler.SectionMiddleware(payments.PermissionStarterPlans))
-        admin:=subscriptionsHandler.AdminStarterPolicies()
-        r.Get("/",admin.List)
-        r.Post("/",admin.Create)
-        r.Patch("/{policyID}",admin.SetEnabled)
-    })
+	r.Route("/api/v1/admin/starter-policies", func(r chi.Router) {
+		r.Use(requireAuthMiddleware)
+		r.Use(paymentsHandler.SectionMiddleware(payments.PermissionStarterPlans))
+		admin := subscriptionsHandler.AdminStarterPolicies()
+		r.Get("/", admin.List)
+		r.Post("/", admin.Create)
+		r.Patch("/{policyID}", admin.SetEnabled)
+	})
 
 	r.Route("/api/v1/admin/access", func(r chi.Router) {
-        r.Use(requireAuthMiddleware)
-        r.Get("/me", paymentsHandler.AdminCapabilities)
-        r.Get("/permissions", paymentsHandler.ListAdminPermissions)
-        r.Get("/users", paymentsHandler.AdminUsers)
-        r.Patch("/users/{userID}/status", paymentsHandler.AdminUpdateUserStatus)
-        r.Get("/orders", paymentsHandler.AdminOrders)
-        r.Put("/users/{userID}/permissions/{permission}", paymentsHandler.UpdateAdminPermission)
-    })
+		r.Use(requireAuthMiddleware)
+		r.Get("/me", paymentsHandler.AdminCapabilities)
+		r.Get("/permissions", paymentsHandler.ListAdminPermissions)
+		r.Get("/users", paymentsHandler.AdminUsers)
+		r.Patch("/users/{userID}/status", paymentsHandler.AdminUpdateUserStatus)
+		r.Get("/orders", paymentsHandler.AdminOrders)
+		r.Put("/users/{userID}/permissions/{permission}", paymentsHandler.UpdateAdminPermission)
+	})
 
 	r.With(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionContactMessages)).Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
 	r.Route("/api/v1/admin/payment-reviews", func(r chi.Router) {
-        r.Use(requireAuthMiddleware)
-        r.Get("/discounts", paymentsHandler.AdminListDiscounts)
-        r.Get("/discounts/customers", paymentsHandler.AdminDiscountCustomers)
-        r.Post("/discounts", paymentsHandler.AdminCreateDiscount)
-        r.Post("/discounts/{discountID}/disable", paymentsHandler.AdminDisableDiscount)
-        r.Post("/discounts/{discountID}/send-email", paymentsHandler.AdminSendDiscountEmail)
-        r.Get("/cards", paymentsHandler.AdminListPaymentCards)
-        r.Put("/methods/{method}", paymentsHandler.AdminSetPaymentMethod)
-        r.Post("/cards", paymentsHandler.AdminCreatePaymentCard)
-        r.Patch("/cards/{cardID}", paymentsHandler.AdminSetPaymentCardActive)
-        r.Get("/receipts", paymentsHandler.PendingReceipts)
-        r.Get("/wallet-receipts",depositHandler.PendingCardReceipts)
-        r.Get("/wallet-receipts/{receiptID}/attachment",depositHandler.CardReceiptAttachment)
-        r.Post("/wallet-receipts/{receiptID}/decision",depositHandler.DecideCardReceipt)
-        r.Get("/receipts/{receiptID}/attachment", paymentsHandler.ReceiptAttachment)
-        r.Post("/receipts/{receiptID}/decision", paymentsHandler.ReviewReceipt)
-    })
+		r.Use(requireAuthMiddleware)
+		r.Get("/discounts", paymentsHandler.AdminListDiscounts)
+		r.Get("/discounts/customers", paymentsHandler.AdminDiscountCustomers)
+		r.Post("/discounts", paymentsHandler.AdminCreateDiscount)
+		r.Post("/discounts/{discountID}/disable", paymentsHandler.AdminDisableDiscount)
+		r.Post("/discounts/{discountID}/send-email", paymentsHandler.AdminSendDiscountEmail)
+		r.Get("/cards", paymentsHandler.AdminListPaymentCards)
+		r.Put("/methods/{method}", paymentsHandler.AdminSetPaymentMethod)
+		r.Post("/cards", paymentsHandler.AdminCreatePaymentCard)
+		r.Patch("/cards/{cardID}", paymentsHandler.AdminSetPaymentCardActive)
+		r.Get("/receipts", paymentsHandler.PendingReceipts)
+		r.Get("/wallet-receipts", depositHandler.PendingCardReceipts)
+		r.Get("/wallet-receipts/{receiptID}/attachment", depositHandler.CardReceiptAttachment)
+		r.Post("/wallet-receipts/{receiptID}/decision", depositHandler.DecideCardReceipt)
+		r.Get("/receipts/{receiptID}/attachment", paymentsHandler.ReceiptAttachment)
+		r.Post("/receipts/{receiptID}/decision", paymentsHandler.ReviewReceipt)
+	})
 
- r.Route("/api/v1/admin/support",func(r chi.Router){
-  r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionSupport))
-  r.Get("/tickets",supportHandler.AdminList)
-  r.Get("/tickets/{ticketID}",supportHandler.AdminDetail)
-  r.Post("/tickets/{ticketID}/messages",supportHandler.AdminMessage)
-  r.Patch("/tickets/{ticketID}/status",supportHandler.AdminStatus)
- })
- r.Route("/api/v1/notifications",func(r chi.Router){
-  r.Use(requireAuthMiddleware)
-  r.Get("/",notificationsHandler.List)
-  r.Post("/read-all",notificationsHandler.ReadAll)
-  r.Post("/{notificationID}/read",notificationsHandler.Read)
-  r.Get("/preferences",notificationsHandler.Preferences)
-  r.Put("/preferences",notificationsHandler.SavePreferences)
- })
- r.Route("/api/v1/support",func(r chi.Router){
-  r.Use(requireAuthMiddleware)
-  r.Get("/tickets",supportHandler.MyList)
-  r.Post("/tickets",supportHandler.Create)
-  r.Get("/tickets/{ticketID}",supportHandler.MyDetail)
-  r.Post("/tickets/{ticketID}/messages",supportHandler.MyMessage)
-  r.Patch("/tickets/{ticketID}/status",supportHandler.MyStatus)
- })
+	r.Route("/api/v1/admin/support", func(r chi.Router) {
+		r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionSupport))
+		r.Get("/tickets", supportHandler.AdminList)
+		r.Get("/tickets/{ticketID}", supportHandler.AdminDetail)
+		r.Post("/tickets/{ticketID}/messages", supportHandler.AdminMessage)
+		r.Patch("/tickets/{ticketID}/status", supportHandler.AdminStatus)
+	})
+	r.Route("/api/v1/notifications", func(r chi.Router) {
+		r.Use(requireAuthMiddleware)
+		r.Get("/", notificationsHandler.List)
+		r.Post("/read-all", notificationsHandler.ReadAll)
+		r.Post("/{notificationID}/read", notificationsHandler.Read)
+		r.Get("/preferences", notificationsHandler.Preferences)
+		r.Put("/preferences", notificationsHandler.SavePreferences)
+	})
+	r.Route("/api/v1/support", func(r chi.Router) {
+		r.Use(requireAuthMiddleware)
+		r.Get("/tickets", supportHandler.MyList)
+		r.Post("/tickets", supportHandler.Create)
+		r.Get("/tickets/{ticketID}", supportHandler.MyDetail)
+		r.Post("/tickets/{ticketID}/messages", supportHandler.MyMessage)
+		r.Patch("/tickets/{ticketID}/status", supportHandler.MyStatus)
+	})
 	r.Route("/api/v1/admin/auth/google", func(r chi.Router) {
 		r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionAuthentication))
 		r.Get("/settings", googleHandler.AdminSettings)
 		r.Put("/settings", googleHandler.UpdateSettings)
 	})
- r.Route("/api/v1/auth", func(r chi.Router) {
+	r.Route("/api/v1/auth", func(r chi.Router) {
 		r.With(registrationRateLimitMiddleware, captchaMiddleware).Post("/register", registerHandler.Register)
 		r.Post("/login", loginHandler.Login)
 		r.Get("/google", googleHandler.Availability)
@@ -280,8 +305,8 @@ func NewRouter(
 		r.Get("/", meHandler.Get)
 		r.Patch("/", meHandler.Update)
 		r.Delete("/", accountDeleteHandler.Delete)
-        r.Get("/appearance",meHandler.GetAppearance)
-        r.Put("/appearance",meHandler.SetAppearance)
+		r.Get("/appearance", meHandler.GetAppearance)
+		r.Put("/appearance", meHandler.SetAppearance)
 		r.Post("/password", passwordChangeHandler.Change)
 
 		r.Get("/sessions", sessionManagementHandler.List)
@@ -289,10 +314,10 @@ func NewRouter(
 		r.Post("/sessions/revoke-others", revokeOthersHandler.Revoke)
 
 		r.Post("/subscriptions", subscriptionsHandler.CreatePending)
-        r.Get("/free-plans/claims", subscriptionsHandler.MyFreeClaims)
-        r.Post("/free-plans/claim", subscriptionsHandler.ClaimMarketFree)
-        r.Get("/starter-claims", subscriptionsHandler.MyStarterClaims)
-        r.Post("/starter-claims/{claimID}/activate", subscriptionsHandler.ActivateStarter)
+		r.Get("/free-plans/claims", subscriptionsHandler.MyFreeClaims)
+		r.Post("/free-plans/claim", subscriptionsHandler.ClaimMarketFree)
+		r.Get("/starter-claims", subscriptionsHandler.MyStarterClaims)
+		r.Post("/starter-claims/{claimID}/activate", subscriptionsHandler.ActivateStarter)
 		r.Get("/subscriptions", subscriptionsHandler.List)
 		r.Get("/subscriptions/current", subscriptionsHandler.Current)
 		r.Delete("/subscriptions/{subscriptionID}", subscriptionsHandler.CancelPending)
@@ -330,7 +355,7 @@ func NewRouter(
 		r.Get("/wallet/transactions", paymentsHandler.Transactions)
 
 		r.Post("/deposits", depositHandler.Create)
-        r.Post("/deposits/card-receipt",depositHandler.SubmitCardReceipt)
+		r.Post("/deposits/card-receipt", depositHandler.SubmitCardReceipt)
 		r.Get("/deposits", depositHandler.List)
 		r.Get("/deposits/{depositID}", depositHandler.Get)
 
