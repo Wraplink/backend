@@ -71,13 +71,24 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 	if err := store.RegisterNode(ctx, node, "test", 32); err != nil {
 		t.Fatal(err)
 	}
+	ip := "198.18." + fmt.Sprint(user[0]) + "." + fmt.Sprint(user[1])
+	if _, err := db.Exec(ctx, `INSERT INTO network_entitlements(user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
+		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
+		t.Fatal(err)
+	}
 	// Distinct requests on distinct nodes compete for one subscription row.
 	allowances := make(chan Reservation, 16)
 	var contenders sync.WaitGroup
 	for i := range 16 {
 		contenders.Go(func() {
 			id := uuid.New()
-			r, err := store.Reserve(ctx, fmt.Sprintf("proxy-contender-%d", i), credential.ID, 100, id)
+			var r Reservation
+			var err error
+			if i%2 == 0 {
+				r, err = store.Reserve(ctx, fmt.Sprintf("proxy-contender-%d", i), credential.ID, 100, id)
+			} else {
+				r, err = store.reserveSNI(ctx, fmt.Sprintf("sni:contender-%d", i), id, ip, 100)
+			}
 			if err != nil && err.Error() != "quota exhausted" {
 				t.Error(err)
 			}
@@ -94,7 +105,17 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		t.Fatalf("concurrent nodes reserved %d bytes; want 1024", reserved)
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM proxy_usage_reservations
-		WHERE subscription_id=$1 AND node_id LIKE 'proxy-contender-%'`, subscription); err != nil {
+		WHERE subscription_id=$1 AND (node_id LIKE 'proxy-contender-%' OR node_id LIKE 'sni:contender-%')`, subscription); err != nil {
+		t.Fatal(err)
+	}
+	sni, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Activate(ctx, "sni:fixture", sni.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Settle(ctx, "sni:fixture", sni.ID, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	requestID := uuid.New()

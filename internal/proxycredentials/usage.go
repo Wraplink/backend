@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -86,20 +87,9 @@ func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, r
 		return Reservation{}, err
 	}
 	out.Unlimited = unlimited
-	if !unlimited {
-		var held int64
-
-		if err = tx.QueryRow(ctx, "SELECT COALESCE(SUM(reserved_bytes),0)::bigint FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL AND NOT unlimited AND (activated OR expires_at>statement_timestamp())", out.SubscriptionID).Scan(&held); err != nil {
-			return Reservation{}, err
-		}
-		remaining -= held
-	}
-	out.Bytes = requested
-	if !unlimited && remaining < out.Bytes {
-		out.Bytes = remaining
-	}
-	if out.Bytes <= 0 {
-		return Reservation{}, errors.New("quota exhausted")
+	out.Bytes, err = remainingAllowance(ctx, tx, out.SubscriptionID, unlimited, requested, remaining)
+	if err != nil {
+		return Reservation{}, err
 	}
 	out.ID = requestID
 	if _, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations(id,node_id,credential_id,subscription_id,reserved_bytes,expires_at,unlimited,requested_bytes,activated,tunnel_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,'00000000-0000-0000-0000-000000000000'::uuid))`, out.ID, node, credential, out.SubscriptionID, out.Bytes, out.ExpiresAt, out.Unlimited, requested, !requireActivation, tunnel); err != nil {
@@ -109,6 +99,25 @@ func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, r
 		return Reservation{}, err
 	}
 	return out, nil
+}
+
+// The caller holds the subscription row lock for every forwarding mode.
+func remainingAllowance(ctx context.Context, tx pgx.Tx, subscription uuid.UUID, unlimited bool, requested, remaining int64) (int64, error) {
+	if unlimited {
+		return requested, nil
+	}
+	var held int64
+	err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(reserved_bytes),0)::bigint FROM proxy_usage_reservations
+		WHERE subscription_id=$1 AND settled_at IS NULL AND NOT unlimited AND (activated OR expires_at>statement_timestamp())`,
+		subscription).Scan(&held)
+	if err != nil {
+		return 0, err
+	}
+	available := min(requested, remaining-held)
+	if available <= 0 {
+		return 0, errors.New("quota exhausted")
+	}
+	return available, nil
 }
 
 // Activate is idempotent while the reservation is usable. The edge must have
@@ -128,6 +137,10 @@ func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
 	}
 	tag, err := tx.Exec(ctx, `UPDATE proxy_usage_reservations SET activated=true
 		WHERE id=$1 AND node_id=$2 AND settled_at IS NULL AND expires_at>clock_timestamp()
+		AND (edge_entitlement_id IS NULL OR EXISTS (
+			SELECT 1 FROM network_entitlements e JOIN user_subscriptions sub ON sub.id=e.subscription_id
+			JOIN users u ON u.id=sub.user_id WHERE e.id=proxy_usage_reservations.edge_entitlement_id
+			AND e.status='active' AND sub.status='active' AND sub.expires_at>clock_timestamp() AND u.account_status='active'))
 		AND (tunnel_id IS NULL OR EXISTS (SELECT 1 FROM proxy_tunnel_tickets t
 			WHERE t.tunnel_id=proxy_usage_reservations.tunnel_id AND t.node_id=$2 AND t.expires_at>clock_timestamp()))`, id, node)
 	if err != nil {
@@ -172,6 +185,10 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 		return errors.New("conflicting settlement")
 	}
 	if total := upload + download; total > 0 {
+		source := "proxy"
+		if strings.HasPrefix(node, "sni:") {
+			source = "edge-sni"
+		}
 		var user uuid.UUID
 		err = tx.QueryRow(ctx, `UPDATE user_subscriptions
 			SET used_bytes=used_bytes+$2, updated_at=now()
@@ -182,7 +199,7 @@ func (s Store) Settle(ctx context.Context, node string, id uuid.UUID, upload, do
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO traffic_usage_reports
 			(report_id, subscription_id, user_id, source, upload_bytes, download_bytes, reported_at)
-			VALUES ($1,$2,$3,'proxy',$4,$5,now())`, "proxy:"+id.String(), sub, user, upload, download); err != nil {
+			VALUES ($1,$2,$3,$6,$4,$5,now())`, source+":"+id.String(), sub, user, upload, download, source); err != nil {
 			return err
 		}
 	}

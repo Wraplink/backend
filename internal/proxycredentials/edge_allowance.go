@@ -1,0 +1,127 @@
+package proxycredentials
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/netip"
+
+	"backend/internal/networksessions"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// EdgeAllowanceHandler exposes the shared reservation ledger to SNI nodes.
+// The backend derives the subscription from an unambiguous active entitlement.
+type EdgeAllowanceHandler struct{ Store Store }
+
+func (h EdgeAllowanceHandler) Routes(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		repository := networksessions.Repository{DB: h.Store.DB}
+		agent, err := repository.AuthenticateAgent(r)
+		if err != nil {
+			respond(w, 401, map[string]string{"error": "access denied"})
+			return
+		}
+		node := "sni:" + agent
+		var in struct {
+			ID       uuid.UUID `json:"id"`
+			ClientIP string    `json:"client_ip"`
+			Bytes    int64     `json:"bytes"`
+			Upload   int64     `json:"upload_bytes"`
+			Download int64     `json:"download_bytes"`
+		}
+		if !decodeUsage(w, r, &in) || in.ID == uuid.Nil {
+			respond(w, 400, map[string]string{"error": "invalid allowance request"})
+			return
+		}
+		switch action {
+		case "reserve":
+			var allowance Reservation
+			allowance, err = h.Store.reserveSNI(r.Context(), node, in.ID, in.ClientIP, in.Bytes)
+			if err == nil {
+				respond(w, 201, allowance)
+				return
+			}
+		case "activate":
+			err = h.Store.Activate(r.Context(), node, in.ID)
+		case "settle":
+			err = h.Store.Settle(r.Context(), node, in.ID, in.Upload, in.Download)
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			respond(w, 409, map[string]string{"error": "allowance unavailable"})
+			return
+		}
+		w.WriteHeader(204)
+	}
+}
+
+func (s Store) reserveSNI(ctx context.Context, node string, id uuid.UUID, ip string, requested int64) (Reservation, error) {
+	var out Reservation
+	address, err := netip.ParseAddr(ip)
+	if err != nil || address.Zone() != "" || requested <= 0 || requested > MaxReservationBytes || id == uuid.Nil {
+		return out, errors.New("invalid SNI allowance")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", id.String()); err != nil {
+		return out, err
+	}
+
+	// LIMIT 2 preserves the ambiguity check while the outer query locks
+	// only the account's subscription, which is also the Proxy mutex.
+	var entitlement uuid.UUID
+	var remaining int64
+	err = tx.QueryRow(ctx, `WITH candidates AS (
+		SELECT e.id,e.subscription_id FROM network_entitlements e
+		WHERE e.client_ip=$1::inet AND e.status='active' LIMIT 2
+	)
+	SELECT c.id,sub.id,sub.unlimited_bandwidth,GREATEST(sub.data_limit_bytes-sub.used_bytes,0),
+		LEAST(sub.expires_at,clock_timestamp()+interval '60 seconds')
+	FROM candidates c JOIN user_subscriptions sub ON sub.id=c.subscription_id
+	JOIN users u ON u.id=sub.user_id
+	WHERE (SELECT count(*) FROM candidates)=1 AND u.account_status='active'
+	AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
+	FOR UPDATE OF sub`, address.Unmap().String()).Scan(&entitlement, &out.SubscriptionID, &out.Unlimited, &remaining, &out.ExpiresAt)
+	if err != nil {
+		return Reservation{}, err
+	}
+	out.ID = id
+	var hasExisting bool
+	var same, usable bool
+	err = tx.QueryRow(ctx, `SELECT node_id=$2 AND edge_entitlement_id=$3 AND requested_bytes=$4,
+		settled_at IS NULL AND expires_at>clock_timestamp(),reserved_bytes,expires_at,unlimited
+		FROM proxy_usage_reservations WHERE id=$1`, id, node, entitlement, requested).
+		Scan(&same, &usable, &out.Bytes, &out.ExpiresAt, &out.Unlimited)
+	if err == nil {
+		hasExisting = true
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Reservation{}, err
+	}
+	if hasExisting {
+		if !same || !usable {
+			return Reservation{}, errors.New("SNI allowance unavailable")
+		}
+		return out, nil
+	}
+	out.Bytes, err = remainingAllowance(ctx, tx, out.SubscriptionID, out.Unlimited, requested, remaining)
+	if err != nil {
+		return Reservation{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO proxy_usage_reservations
+		(id,node_id,edge_entitlement_id,subscription_id,reserved_bytes,requested_bytes,expires_at,unlimited,activated)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,false)`, id, node, entitlement, out.SubscriptionID, out.Bytes, requested, out.ExpiresAt, out.Unlimited)
+	if err != nil {
+		return Reservation{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Reservation{}, err
+	}
+	return out, nil
+}

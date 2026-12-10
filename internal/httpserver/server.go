@@ -101,6 +101,10 @@ func NewRouter(
 		r.Post("/api/v1/internal/network/proxy/sessions/report", proxyHandler.ReportSession)
 		r.Post("/api/v1/internal/network/proxy/sessions/commands", proxyHandler.Commands)
 		r.Post("/api/v1/internal/network/proxy/sessions/ack", proxyHandler.Acknowledge)
+		edgeAllowance := proxycredentials.EdgeAllowanceHandler{Store: proxyHandler.Store}
+		r.Post("/api/v1/internal/network/sni-bandwidth/reserve", edgeAllowance.Routes("reserve"))
+		r.Post("/api/v1/internal/network/sni-bandwidth/activate", edgeAllowance.Routes("activate"))
+		r.Post("/api/v1/internal/network/sni-bandwidth/settle", edgeAllowance.Routes("settle"))
 	}
 
 	if alertHandler.Enabled() {
