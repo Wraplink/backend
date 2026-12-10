@@ -88,6 +88,7 @@ func (s Store) reserveSNI(ctx context.Context, node string, id uuid.UUID, ip str
 	JOIN users u ON u.id=sub.user_id
 	WHERE (SELECT count(*) FROM candidates)=1 AND u.account_status='active'
 	AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
+	AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
 	FOR UPDATE OF sub`, address.Unmap().String()).Scan(&entitlement, &out.SubscriptionID, &out.Unlimited, &remaining, &out.ExpiresAt)
 	if err != nil {
 		return Reservation{}, err
