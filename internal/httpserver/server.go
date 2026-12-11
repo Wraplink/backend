@@ -231,6 +231,8 @@ func NewRouter(
 		r.Group(func(r chi.Router) {
 			r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
 			r.Get("/domains", dnsRegistryHandler.AdminPolicies)
+			r.Get("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
+			r.Put("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
 			r.Put("/domains", dnsRegistryHandler.PutPolicy)
 			r.Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
 		})
