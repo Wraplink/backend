@@ -36,7 +36,7 @@ func (r *Repository) userSessions(ctx context.Context, owner uuid.UUID) ([]activ
 	rows, err := r.DB.Query(ctx, `
 		SELECT s.id, s.agent_id, a.region, s.mode, s.protocol, host(s.client_ip),
 			s.connected_at, s.last_report_at, s.state, s.upload_bytes, s.download_bytes,
-			s.mode IN ('sni','proxy') AND s.protocol='tcp', c.id
+			(s.mode='proxy' OR (s.mode='sni' AND s.protocol='tcp')), c.id
 		FROM network_sessions s
 		JOIN network_agent_health a ON a.id=s.agent_id
 		LEFT JOIN network_disconnect_commands c ON c.network_session_id=s.id AND c.state='pending'

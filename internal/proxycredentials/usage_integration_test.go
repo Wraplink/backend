@@ -14,6 +14,12 @@ import (
 )
 
 func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
+	for _, transport := range []struct{ name, wire string }{{"tcp-legacy", ""}, {"udp", "udp"}} {
+		t.Run(transport.name, func(t *testing.T) { testProxyAccountingAndTargetedDisconnect(t, transport.wire) })
+	}
+}
+
+func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -223,14 +229,22 @@ func TestProxyAccountingAndTargetedDisconnectPostgres(t *testing.T) {
 		t.Fatal("conflicting retry replaced audited settlement")
 	}
 
-	session := SessionReport{SessionID: uuid.New(), ReservationID: requestID, ClientIP: "192.0.2.3",
+	session := SessionReport{Protocol: wireProtocol, SessionID: uuid.New(), ReservationID: requestID, ClientIP: "192.0.2.3",
 		ConnectedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	if err := store.ReportSession(ctx, node, session); err != nil {
 		t.Fatal(err)
 	}
 	var sessionID uuid.UUID
-	if err := db.QueryRow(ctx, "SELECT id FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2", node, session.SessionID.String()).Scan(&sessionID); err != nil {
+	var protocol string
+	if err := db.QueryRow(ctx, "SELECT id,protocol FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2", node, session.SessionID.String()).Scan(&sessionID, &protocol); err != nil {
 		t.Fatal(err)
+	}
+	expected := wireProtocol
+	if expected == "" {
+		expected = "tcp"
+	}
+	if protocol != expected {
+		t.Fatalf("session protocol = %s, want %s", protocol, expected)
 	}
 	repository := networksessions.Repository{DB: db}
 	cmd, err := repository.SubmitDisconnect(ctx, sessionID, user, "test targeted disconnect", uuid.NewString())
