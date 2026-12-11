@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
@@ -55,6 +56,7 @@ func (h *Handler) Authenticate(w http.ResponseWriter, r *http.Request) {
 		NodeID   string `json:"node_id"`
 		Username string `json:"username"`
 		Password string `json:"password"`
+		ClientIP string `json:"client_ip"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	dec.DisallowUnknownFields()
@@ -74,7 +76,18 @@ func (h *Handler) Authenticate(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
-	grant, err := h.Store.Validate(r.Context(), input.Username, input.Password)
+	var grant Grant
+	var err error
+	if input.ClientIP == "" {
+		grant, err = h.Store.Validate(r.Context(), input.Username, input.Password)
+	} else {
+		ip, parseErr := netip.ParseAddr(input.ClientIP)
+		if input.Username != "" || input.Password != "" || parseErr != nil || ip.Zone() != "" {
+			deny()
+			return
+		}
+		grant, err = h.Store.validateIP(r.Context(), input.NodeID, ip.Unmap())
+	}
 	if err != nil {
 		deny()
 		return

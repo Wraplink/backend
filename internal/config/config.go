@@ -72,10 +72,12 @@ type NetworkConfig struct {
 }
 
 type NetworkProxyNodeConfig struct {
-	ID        string `yaml:"id"`
-	Host      string `yaml:"host"`
-	SOCKSPort int    `yaml:"socks-port"`
-	HTTPSPort int    `yaml:"https-port"`
+	ID         string `yaml:"id"`
+	Host       string `yaml:"host"`
+	SOCKSPort  int    `yaml:"socks-port"`
+	HTTPSPort  int    `yaml:"https-port"`
+	HTTPPort   int    `json:"httpPort" yaml:"http-port"`
+	PublicIPv4 string `yaml:"public-ipv4"`
 }
 
 type NetworkProxyConfig struct {

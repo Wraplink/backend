@@ -1,13 +1,13 @@
 package networkentitlement
 
 import (
+	"backend/internal/emailnotifications"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
- "os"
- "log/slog"
- "backend/internal/emailnotifications"
+	"os"
 	"sort"
 	"time"
 
@@ -22,13 +22,13 @@ type Repository struct {
 }
 
 type subscriptionState struct {
-	ID             uuid.UUID
-	PlanCode       string
-	DataLimitBytes int64
- UnlimitedBandwidth bool
-	UsedBytes      int64
-	StartsAt       time.Time
-	ExpiresAt      time.Time
+	ID                 uuid.UUID
+	PlanCode           string
+	DataLimitBytes     int64
+	UnlimitedBandwidth bool
+	UsedBytes          int64
+	StartsAt           time.Time
+	ExpiresAt          time.Time
 }
 
 func NewRepository(db *pgxpool.Pool) *Repository {
@@ -100,9 +100,13 @@ func (r *Repository) activateOnce(
 	var previousIP string
 	err = tx.QueryRow(ctx, `SELECT host(client_ip) FROM network_entitlements
 		WHERE user_id = $1 AND status = 'active' LIMIT 1`, userID).Scan(&previousIP)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) { return nil, fmt.Errorf("lookup prior IP: %w", err) }
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("lookup prior IP: %w", err)
+	}
 	ips := []string{clientIP.String()}
-	if previousIP != "" && previousIP != ips[0] { ips = append(ips, previousIP) }
+	if previousIP != "" && previousIP != ips[0] {
+		ips = append(ips, previousIP)
+	}
 	sort.Strings(ips)
 	for _, ip := range ips {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ip); err != nil {
@@ -118,6 +122,20 @@ func (r *Repository) activateOnce(
 	}
 	if accountStatus != "active" {
 		return nil, ErrEntitlementNotFound
+	}
+
+	var mode ConnectionMode
+	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT mode FROM user_connection_modes WHERE user_id=$1),'gaming')`, userID).Scan(&mode); err != nil {
+		return nil, err
+	}
+	if mode == ConnectionModeProxy {
+		var ready bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ready_proxy_ip_nodes)`).Scan(&ready); err != nil {
+			return nil, err
+		}
+		if !ready {
+			return nil, ErrProxyUnavailable
+		}
 	}
 
 	if approvalID != uuid.Nil {
@@ -161,12 +179,12 @@ func (r *Repository) activateOnce(
 		existing.SubscriptionID == subscription.ID &&
 		existing.ClientIP == clientIPText {
 		if _, err := tx.Exec(ctx, "UPDATE network_entitlements SET last_activity_at = now(), updated_at = now() WHERE id = $1", existing.ID); err != nil {
-            return nil, fmt.Errorf("renew connection activity: %w", err)
-        }
-        existing.Status = "active"
+			return nil, fmt.Errorf("renew connection activity: %w", err)
+		}
+		existing.Status = "active"
 		existing.PlanCode = subscription.PlanCode
 		existing.DataLimitBytes = subscription.DataLimitBytes
-        existing.UnlimitedBandwidth = subscription.UnlimitedBandwidth
+		existing.UnlimitedBandwidth = subscription.UnlimitedBandwidth
 		existing.UsedBytes = subscription.UsedBytes
 		existing.RemainingBytes = remainingBytes(
 			subscription.DataLimitBytes,
@@ -175,6 +193,10 @@ func (r *Repository) activateOnce(
 		existing.StartsAt = subscription.StartsAt
 		existing.ExpiresAt = subscription.ExpiresAt
 
+		existing.ConnectionMode = mode
+		if err := bindProxyIP(ctx, tx, mode, userID, existing.ID); err != nil {
+			return nil, err
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return nil, fmt.Errorf("commit existing entitlement: %w", err)
 		}
@@ -237,7 +259,7 @@ func (r *Repository) activateOnce(
 
 	result.PlanCode = subscription.PlanCode
 	result.DataLimitBytes = subscription.DataLimitBytes
-    result.UnlimitedBandwidth = subscription.UnlimitedBandwidth
+	result.UnlimitedBandwidth = subscription.UnlimitedBandwidth
 	result.UsedBytes = subscription.UsedBytes
 	result.RemainingBytes = remainingBytes(
 		subscription.DataLimitBytes,
@@ -246,25 +268,40 @@ func (r *Repository) activateOnce(
 	result.StartsAt = subscription.StartsAt
 	result.ExpiresAt = subscription.ExpiresAt
 
+	result.ConnectionMode = mode
+	if err := bindProxyIP(ctx, tx, mode, userID, result.ID); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit network entitlement: %w", err)
 	}
 
- if existing!=nil && existing.ClientIP!=clientIPText && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
-  if err:=func()error{
-   nt,err:=r.db.Begin(ctx);if err!=nil{return err};defer nt.Rollback(ctx)
-   if _,err=emailnotifications.EnqueueTx(ctx,nt,userID,"NETWORK_IP_CHANGED",result.ID.String(),map[string]any{});err!=nil{return err}
-   return nt.Commit(ctx)
-  }();err!=nil{slog.Warn("could not queue network IP change notification","error",err)}
- }
- return &result, nil
+	if existing != nil && existing.ClientIP != clientIPText && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED") == "true" {
+		if err := func() error {
+			nt, err := r.db.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer nt.Rollback(ctx)
+			if _, err = emailnotifications.EnqueueTx(ctx, nt, userID, "NETWORK_IP_CHANGED", result.ID.String(), map[string]any{}); err != nil {
+				return err
+			}
+			return nt.Commit(ctx)
+		}(); err != nil {
+			slog.Warn("could not queue network IP change notification", "error", err)
+		}
+	}
+	return &result, nil
 }
 
 func (r *Repository) Current(
 	ctx context.Context,
 	userID uuid.UUID,
 ) (*Entitlement, error) {
-	if _, err := r.db.Exec(ctx, "SELECT promote_user_subscription($1)", userID); err != nil {return nil, fmt.Errorf("reconcile network subscription: %w",err)}
+	if _, err := r.db.Exec(ctx, "SELECT promote_user_subscription($1)", userID); err != nil {
+		return nil, fmt.Errorf("reconcile network subscription: %w", err)
+	}
 	const query = `
 		SELECT
 			e.id,
@@ -276,6 +313,10 @@ func (r *Repository) Current(
 				 AND s.expires_at > now()
 				 AND (s.unlimited_bandwidth OR s.used_bytes < s.data_limit_bytes)
                  AND e.last_activity_at >= now() - INTERVAL '30 minutes'
+                 AND (COALESCE(m.mode,'gaming') <> 'proxy' OR (
+                    EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a WHERE a.entitlement_id=e.id)
+                    AND EXISTS (SELECT 1 FROM ready_proxy_ip_nodes)
+                 ))
 				THEN 'active'
 				ELSE 'inactive'
 			END,
@@ -306,7 +347,7 @@ func (r *Repository) Current(
 		&result.PlanCode,
 		&result.ConnectionMode,
 		&result.DataLimitBytes,
-        &result.UnlimitedBandwidth,
+		&result.UnlimitedBandwidth,
 		&result.UsedBytes,
 		&result.RemainingBytes,
 		&result.StartsAt,
@@ -347,22 +388,31 @@ func (r *Repository) Deactivate(ctx context.Context, userID uuid.UUID) error {
 
 func (r *Repository) deactivateOnce(ctx context.Context, userID uuid.UUID) error {
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil { return fmt.Errorf("begin entitlement deactivation: %w", err) }
+	if err != nil {
+		return fmt.Errorf("begin entitlement deactivation: %w", err)
+	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Lock each active IP before revocation so usage attribution cannot
 	// race the transition to a different owner.
 	rows, err := tx.Query(ctx, `SELECT host(client_ip) FROM network_entitlements
 		WHERE user_id = $1 AND status = 'active' ORDER BY client_ip`, userID)
-	if err != nil { return fmt.Errorf("find entitlement IPs: %w", err) }
+	if err != nil {
+		return fmt.Errorf("find entitlement IPs: %w", err)
+	}
 	var ips []string
 	for rows.Next() {
 		var ip string
-		if err := rows.Scan(&ip); err != nil { rows.Close(); return err }
+		if err := rows.Scan(&ip); err != nil {
+			rows.Close()
+			return err
+		}
 		ips = append(ips, ip)
 	}
 	err = rows.Err()
 	rows.Close()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	for _, ip := range ips {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ip); err != nil {
 			return fmt.Errorf("lock deactivated IP: %w", err)
@@ -371,10 +421,28 @@ func (r *Repository) deactivateOnce(ctx context.Context, userID uuid.UUID) error
 	result, err := tx.Exec(ctx, `UPDATE network_entitlements
 		SET status = 'revoked', revoked_at = now(), updated_at = now()
 		WHERE user_id = $1 AND status = 'active'`, userID)
-	if err != nil { return fmt.Errorf("deactivate network entitlement: %w", err) }
-	if result.RowsAffected() == 0 { return ErrEntitlementNotFound }
-	if err := tx.Commit(ctx); err != nil { return fmt.Errorf("commit entitlement deactivation: %w", err) }
+	if err != nil {
+		return fmt.Errorf("deactivate network entitlement: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrEntitlementNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit entitlement deactivation: %w", err)
+	}
 	return nil
+}
+
+// bindProxyIP creates an internal identity for the existing tunnel and quota ledger.
+// Credential login excludes these identities.
+func bindProxyIP(ctx context.Context, tx pgx.Tx, mode ConnectionMode, user, entitlement uuid.UUID) error {
+	if mode != ConnectionModeProxy {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO proxy_credentials(id,user_id,secret_hash,entitlement_id)
+		VALUES($1,$2,decode(repeat('00',32),'hex'),$3)
+		ON CONFLICT (entitlement_id) WHERE entitlement_id IS NOT NULL AND revoked_at IS NULL DO NOTHING`, uuid.New(), user, entitlement)
+	return err
 }
 
 // GetMode returns the saved user preference, defaulting to gaming for new users.
@@ -395,7 +463,22 @@ func (r *Repository) SetMode(ctx context.Context, userID uuid.UUID, mode Connect
 	if !mode.Valid() {
 		return ErrInvalidConnectionMode
 	}
-	_, err := r.db.Exec(ctx,
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id uuid.UUID
+	if err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", userID).Scan(&id); err != nil {
+		return err
+	}
+	if mode != ConnectionModeProxy {
+		if _, err := tx.Exec(ctx, `UPDATE proxy_credentials SET revoked_at=now()
+			WHERE user_id=$1 AND entitlement_id IS NOT NULL AND revoked_at IS NULL`, userID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx,
 		`INSERT INTO user_connection_modes (user_id, mode)
 		 VALUES ($1, $2)
 		 ON CONFLICT (user_id) DO UPDATE
@@ -405,13 +488,15 @@ func (r *Repository) SetMode(ctx context.Context, userID uuid.UUID, mode Connect
 	if err != nil {
 		return fmt.Errorf("save connection mode: %w", err)
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (r *Repository) Snapshot(
 	ctx context.Context,
 ) ([]SnapshotItem, error) {
-	if _, err := r.db.Exec(ctx, "SELECT promote_user_subscription(id) FROM users WHERE EXISTS (SELECT 1 FROM user_subscriptions WHERE user_id=users.id AND status='active' AND (expires_at<=now() OR (NOT unlimited_bandwidth AND used_bytes>=data_limit_bytes)))"); err != nil {return nil, fmt.Errorf("reconcile network snapshot: %w",err)}
+	if _, err := r.db.Exec(ctx, "SELECT promote_user_subscription(id) FROM users WHERE EXISTS (SELECT 1 FROM user_subscriptions WHERE user_id=users.id AND status='active' AND (expires_at<=now() OR (NOT unlimited_bandwidth AND used_bytes>=data_limit_bytes)))"); err != nil {
+		return nil, fmt.Errorf("reconcile network snapshot: %w", err)
+	}
 	const query = `
 		SELECT
 			e.id,
@@ -454,7 +539,7 @@ func (r *Repository) Snapshot(
 			&item.PlanCode,
 			&item.ConnectionMode,
 			&item.DataLimitBytes,
-            &item.UnlimitedBandwidth,
+			&item.UnlimitedBandwidth,
 			&item.UsedBytes,
 			&item.RemainingBytes,
 			&item.ExpiresAt,
@@ -500,7 +585,7 @@ func lockUsableSubscription(
 		&state.ID,
 		&state.PlanCode,
 		&state.DataLimitBytes,
-        &state.UnlimitedBandwidth,
+		&state.UnlimitedBandwidth,
 		&state.UsedBytes,
 		&state.StartsAt,
 		&state.ExpiresAt,

@@ -1,22 +1,32 @@
 package proxycredentials
 
 import (
+	"context"
 	"net/http"
+	"slices"
 
 	"backend/internal/requestcontext"
 )
 
 type NodeEndpoint struct {
-	ID        string `json:"id"`
-	Host      string `json:"host"`
-	SOCKSPort int    `json:"socksPort" yaml:"socks-port"`
-	HTTPSPort int    `json:"httpsPort" yaml:"https-port"`
+	ID         string `json:"id"`
+	Host       string `json:"host"`
+	SOCKSPort  int    `json:"socksPort" yaml:"socks-port"`
+	HTTPSPort  int    `json:"httpsPort" yaml:"https-port"`
+	HTTPPort   int    `json:"httpPort" yaml:"http-port"`
+	PublicIPv4 string `json:"publicIpv4"`
 }
 
 type nodeStatus struct {
 	NodeEndpoint
-	Region string `json:"region"`
-	Online bool   `json:"online"`
+	Region      string `json:"region"`
+	Online      bool   `json:"online"`
+	Disabled    bool   `json:"disabled"`
+	Capacity    int    `json:"capacity"`
+	Sessions    int    `json:"sessions"`
+	UploadBytes int64  `json:"uploadBytes"`
+	DownBytes   int64  `json:"downloadBytes"`
+	HTTPReady   bool   `json:"httpReady"`
 }
 
 func (h *Handler) Nodes(w http.ResponseWriter, r *http.Request) {
@@ -24,39 +34,93 @@ func (h *Handler) Nodes(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	nodes := make([]nodeStatus, 0, len(h.Endpoints))
-	ids := make([]string, 0, len(h.Endpoints))
+	h.listNodes(w, r, false)
+}
+
+func (h *Handler) AdminNodes(w http.ResponseWriter, r *http.Request) {
+	h.listNodes(w, r, true)
+}
+
+func (h *Handler) listNodes(w http.ResponseWriter, r *http.Request, admin bool) {
+	nodes := make([]nodeStatus, 0)
 	for _, endpoint := range h.Endpoints {
 		nodes = append(nodes, nodeStatus{NodeEndpoint: endpoint})
-		ids = append(ids, endpoint.ID)
 	}
-	rows, err := h.Store.DB.Query(r.Context(), `SELECT id,region,status='online' AND last_seen_at >= now()-interval '45 seconds'
-		FROM network_agent_health WHERE id=ANY($1)`, ids)
+	err := h.applyNodeHealth(r.Context(), &nodes, admin)
 	if err != nil {
 		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "nodes unavailable"})
 		return
 	}
-	defer rows.Close()
-	update := func() error {
-		for rows.Next() {
-			var id, region string
-			var online bool
-			if err := rows.Scan(&id, &region, &online); err != nil {
-				return err
-			}
-			for i := range nodes {
-				if nodes[i].ID == id {
-					nodes[i].Region = region
-					nodes[i].Online = online
-					break
-				}
-			}
-		}
-		return rows.Err()
-	}
-	if err := update(); err != nil {
-		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "nodes unavailable"})
-		return
+	if !admin {
+		nodes = slices.DeleteFunc(nodes, func(n nodeStatus) bool { return n.Host == "" })
 	}
 	respond(w, http.StatusOK, nodes)
+}
+
+func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admin bool) error {
+	rows, err := h.Store.DB.Query(ctx, `SELECT n.id,n.region,n.status='online' AND n.last_seen_at >= now()-interval '45 seconds',
+		n.proxy_disabled,n.proxy_capacity,n.proxy_http_port,e.host,host(e.public_ipv4),e.http_port,e.https_port,e.socks_port
+		FROM network_agent_health n LEFT JOIN proxy_node_endpoints e ON e.node_id=n.id
+		WHERE n.proxy_capacity IS NOT NULL AND n.proxy_capacity>0 ORDER BY n.id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n nodeStatus
+		var reportedPort int
+		var host, ipv4 *string
+		var httpPort, httpsPort, socksPort *int
+		if err := rows.Scan(&n.ID, &n.Region, &n.Online, &n.Disabled, &n.Capacity, &reportedPort, &host, &ipv4, &httpPort, &httpsPort, &socksPort); err != nil {
+			return err
+		}
+		index := slices.IndexFunc(*nodes, func(existing nodeStatus) bool { return existing.ID == n.ID })
+		if index >= 0 {
+			n.NodeEndpoint = (*nodes)[index].NodeEndpoint
+		}
+		if host != nil {
+			n.Host, n.HTTPPort, n.HTTPSPort, n.SOCKSPort = *host, *httpPort, *httpsPort, *socksPort
+			n.PublicIPv4 = ""
+			if ipv4 != nil {
+				n.PublicIPv4 = *ipv4
+			}
+		}
+		if n.HTTPPort == 0 && host == nil {
+			n.HTTPPort = reportedPort
+		}
+		n.Online = n.Online && !n.Disabled
+		n.HTTPReady = n.PublicIPv4 != "" && n.Online && reportedPort > 0 && n.HTTPPort == reportedPort
+		if index >= 0 {
+			(*nodes)[index] = n
+		} else if admin || host != nil {
+			*nodes = append(*nodes, n)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if !admin {
+		return nil
+	}
+	usage, err := h.Store.DB.Query(ctx, `SELECT agent_id,
+		count(*) FILTER (WHERE state='online' AND last_report_at>=now()-interval '45 seconds'),
+		COALESCE(sum(upload_bytes),0)::bigint,COALESCE(sum(download_bytes),0)::bigint
+		FROM network_sessions WHERE mode='proxy' GROUP BY agent_id`)
+	if err != nil {
+		return err
+	}
+	defer usage.Close()
+	for usage.Next() {
+		var id string
+		var sessions int
+		var up, down int64
+		if err := usage.Scan(&id, &sessions, &up, &down); err != nil {
+			return err
+		}
+		if i := slices.IndexFunc(*nodes, func(n nodeStatus) bool { return n.ID == id }); i >= 0 {
+			(*nodes)[i].Sessions, (*nodes)[i].UploadBytes, (*nodes)[i].DownBytes = sessions, up, down
+		}
+	}
+	return usage.Err()
 }

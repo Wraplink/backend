@@ -1,0 +1,10 @@
+DROP VIEW ready_proxy_ip_nodes;
+DROP TABLE proxy_node_endpoints;
+DELETE FROM proxy_tunnel_tickets t USING proxy_credentials c WHERE t.credential_id=c.id AND c.entitlement_id IS NOT NULL;
+UPDATE proxy_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE entitlement_id IS NOT NULL;
+DROP VIEW active_proxy_ip_authorizations;
+DROP INDEX proxy_credentials_active_entitlement_idx;
+DROP INDEX proxy_credentials_active_user_idx;
+ALTER TABLE proxy_credentials DROP COLUMN entitlement_id;
+CREATE UNIQUE INDEX proxy_credentials_active_user_idx ON proxy_credentials(user_id) WHERE revoked_at IS NULL;
+ALTER TABLE network_agent_health DROP COLUMN proxy_http_port, DROP COLUMN proxy_disabled;
