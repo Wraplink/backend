@@ -20,9 +20,11 @@ WHERE c.revoked_at IS NULL AND e.status='active'
 CREATE TABLE proxy_node_endpoints (
     node_id text PRIMARY KEY REFERENCES network_agent_health(id) ON DELETE CASCADE,
     host text NOT NULL,
+    public_ipv4 inet CHECK (family(public_ipv4)=4 AND masklen(public_ipv4)=32),
     http_port integer NOT NULL CHECK (http_port BETWEEN 0 AND 65535),
     https_port integer NOT NULL CHECK (https_port BETWEEN 1 AND 65535),
-    socks_port integer NOT NULL CHECK (socks_port BETWEEN 1 AND 65535)
+    socks_port integer NOT NULL CHECK (socks_port BETWEEN 1 AND 65535),
+    CHECK (http_port=0 OR public_ipv4 IS NOT NULL)
 );
 
 CREATE VIEW ready_proxy_ip_nodes AS

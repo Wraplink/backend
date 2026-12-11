@@ -357,12 +357,12 @@ func main() {
 		endpoints := make([]proxycredentials.NodeEndpoint, 0, len(cfg.Network.ProxyNodes))
 		advertised := make(map[string]bool, len(cfg.Network.ProxyNodes))
 		for _, node := range cfg.Network.ProxyNodes {
-			if _, ok := tokens[node.ID]; !ok || advertised[node.ID] || node.Host == "" || strings.ContainsAny(node.Host, " /@?#") || node.SOCKSPort < 1 || node.SOCKSPort > 65535 || node.HTTPSPort < 1 || node.HTTPSPort > 65535 || node.SOCKSPort == node.HTTPSPort || node.HTTPPort < 0 || node.HTTPPort > 65535 || node.HTTPPort == node.SOCKSPort || node.HTTPPort == node.HTTPSPort {
+			if _, ok := tokens[node.ID]; !ok || advertised[node.ID] || node.Host == "" || strings.ContainsAny(node.Host, " /@?#") || node.SOCKSPort < 1 || node.SOCKSPort > 65535 || node.HTTPSPort < 1 || node.HTTPSPort > 65535 || node.SOCKSPort == node.HTTPSPort || node.HTTPPort < 0 || node.HTTPPort > 65535 || node.HTTPPort == node.SOCKSPort || node.HTTPPort == node.HTTPSPort || !proxycredentials.ValidEndpointIPv4(node.PublicIPv4, node.HTTPPort) {
 				logger.Error("invalid advertised proxy node")
 				os.Exit(1)
 			}
 			advertised[node.ID] = true
-			endpoints = append(endpoints, proxycredentials.NodeEndpoint{ID: node.ID, Host: node.Host, SOCKSPort: node.SOCKSPort, HTTPSPort: node.HTTPSPort, HTTPPort: node.HTTPPort})
+			endpoints = append(endpoints, proxycredentials.NodeEndpoint{ID: node.ID, Host: node.Host, SOCKSPort: node.SOCKSPort, HTTPSPort: node.HTTPSPort, HTTPPort: node.HTTPPort, PublicIPv4: node.PublicIPv4})
 		}
 		proxyHandler = &proxycredentials.Handler{Store: proxycredentials.Store{DB: db}, NodeTokens: tokens, Endpoints: endpoints}
 	}

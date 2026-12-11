@@ -16,7 +16,7 @@ func (h *Handler) AdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		NodeEndpoint
 		Disabled bool `json:"disabled"`
 	}
-	if !decodeUsage(w, r, &in) || !endpointHost.MatchString(in.Host) || strings.Contains(in.Host, "..") ||
+	if !decodeUsage(w, r, &in) || !endpointHost.MatchString(in.Host) || strings.Contains(in.Host, "..") || !ValidEndpointIPv4(in.PublicIPv4, in.HTTPPort) ||
 		in.HTTPPort < 0 || in.HTTPPort > 65535 || in.HTTPSPort < 1 || in.HTTPSPort > 65535 ||
 		in.SOCKSPort < 1 || in.SOCKSPort > 65535 || in.HTTPSPort == in.SOCKSPort ||
 		in.HTTPPort == in.HTTPSPort || in.HTTPPort == in.SOCKSPort {
@@ -37,10 +37,10 @@ func (h *Handler) AdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusConflict, map[string]string{"error": "proxy node unavailable"})
 		return
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO proxy_node_endpoints(node_id,host,http_port,https_port,socks_port)
-		VALUES($1,$2,$3,$4,$5) ON CONFLICT (node_id) DO UPDATE SET host=EXCLUDED.host,
-		http_port=EXCLUDED.http_port,https_port=EXCLUDED.https_port,socks_port=EXCLUDED.socks_port`,
-		node, in.Host, in.HTTPPort, in.HTTPSPort, in.SOCKSPort); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO proxy_node_endpoints(node_id,host,public_ipv4,http_port,https_port,socks_port)
+		VALUES($1,$2,NULLIF($3,'')::inet,$4,$5,$6) ON CONFLICT (node_id) DO UPDATE SET host=EXCLUDED.host,
+		public_ipv4=EXCLUDED.public_ipv4,http_port=EXCLUDED.http_port,https_port=EXCLUDED.https_port,socks_port=EXCLUDED.socks_port`,
+		node, in.Host, in.PublicIPv4, in.HTTPPort, in.HTTPSPort, in.SOCKSPort); err != nil {
 		respond(w, http.StatusConflict, map[string]string{"error": "node update failed"})
 		return
 	}

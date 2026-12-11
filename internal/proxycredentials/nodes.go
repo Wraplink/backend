@@ -9,11 +9,12 @@ import (
 )
 
 type NodeEndpoint struct {
-	ID        string `json:"id"`
-	Host      string `json:"host"`
-	SOCKSPort int    `json:"socksPort" yaml:"socks-port"`
-	HTTPSPort int    `json:"httpsPort" yaml:"https-port"`
-	HTTPPort  int    `json:"httpPort" yaml:"http-port"`
+	ID         string `json:"id"`
+	Host       string `json:"host"`
+	SOCKSPort  int    `json:"socksPort" yaml:"socks-port"`
+	HTTPSPort  int    `json:"httpsPort" yaml:"https-port"`
+	HTTPPort   int    `json:"httpPort" yaml:"http-port"`
+	PublicIPv4 string `json:"publicIpv4"`
 }
 
 type nodeStatus struct {
@@ -58,7 +59,7 @@ func (h *Handler) listNodes(w http.ResponseWriter, r *http.Request, admin bool) 
 
 func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admin bool) error {
 	rows, err := h.Store.DB.Query(ctx, `SELECT n.id,n.region,n.status='online' AND n.last_seen_at >= now()-interval '45 seconds',
-		n.proxy_disabled,n.proxy_capacity,n.proxy_http_port,e.host,e.http_port,e.https_port,e.socks_port
+		n.proxy_disabled,n.proxy_capacity,n.proxy_http_port,e.host,host(e.public_ipv4),e.http_port,e.https_port,e.socks_port
 		FROM network_agent_health n LEFT JOIN proxy_node_endpoints e ON e.node_id=n.id
 		WHERE n.proxy_capacity IS NOT NULL AND n.proxy_capacity>0 ORDER BY n.id`)
 	if err != nil {
@@ -68,9 +69,9 @@ func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admi
 	for rows.Next() {
 		var n nodeStatus
 		var reportedPort int
-		var host *string
+		var host, ipv4 *string
 		var httpPort, httpsPort, socksPort *int
-		if err := rows.Scan(&n.ID, &n.Region, &n.Online, &n.Disabled, &n.Capacity, &reportedPort, &host, &httpPort, &httpsPort, &socksPort); err != nil {
+		if err := rows.Scan(&n.ID, &n.Region, &n.Online, &n.Disabled, &n.Capacity, &reportedPort, &host, &ipv4, &httpPort, &httpsPort, &socksPort); err != nil {
 			return err
 		}
 		index := slices.IndexFunc(*nodes, func(existing nodeStatus) bool { return existing.ID == n.ID })
@@ -79,12 +80,16 @@ func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admi
 		}
 		if host != nil {
 			n.Host, n.HTTPPort, n.HTTPSPort, n.SOCKSPort = *host, *httpPort, *httpsPort, *socksPort
+			n.PublicIPv4 = ""
+			if ipv4 != nil {
+				n.PublicIPv4 = *ipv4
+			}
 		}
 		if n.HTTPPort == 0 && host == nil {
 			n.HTTPPort = reportedPort
 		}
 		n.Online = n.Online && !n.Disabled
-		n.HTTPReady = n.Online && reportedPort > 0 && n.HTTPPort == reportedPort
+		n.HTTPReady = n.PublicIPv4 != "" && n.Online && reportedPort > 0 && n.HTTPPort == reportedPort
 		if index >= 0 {
 			(*nodes)[index] = n
 		} else if admin || host != nil {
