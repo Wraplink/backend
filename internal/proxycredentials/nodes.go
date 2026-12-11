@@ -27,6 +27,8 @@ type nodeStatus struct {
 	UploadBytes int64  `json:"uploadBytes"`
 	DownBytes   int64  `json:"downloadBytes"`
 	HTTPReady   bool   `json:"httpReady"`
+	SOCKS5Port  int    `json:"socks5Port"`
+	SOCKS5Ready bool   `json:"socks5Ready"`
 }
 
 func (h *Handler) Nodes(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +61,7 @@ func (h *Handler) listNodes(w http.ResponseWriter, r *http.Request, admin bool) 
 
 func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admin bool) error {
 	rows, err := h.Store.DB.Query(ctx, `SELECT n.id,n.region,n.status='online' AND n.last_seen_at >= now()-interval '45 seconds',
-		n.proxy_disabled,n.proxy_capacity,n.proxy_http_port,e.host,host(e.public_ipv4),e.http_port,e.https_port,e.socks_port
+		n.proxy_disabled,n.proxy_capacity,n.proxy_http_port,n.proxy_socks5_port,e.host,host(e.public_ipv4),e.http_port,e.https_port,e.socks_port
 		FROM network_agent_health n LEFT JOIN proxy_node_endpoints e ON e.node_id=n.id
 		WHERE n.proxy_capacity IS NOT NULL AND n.proxy_capacity>0 ORDER BY n.id`)
 	if err != nil {
@@ -71,7 +73,7 @@ func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admi
 		var reportedPort int
 		var host, ipv4 *string
 		var httpPort, httpsPort, socksPort *int
-		if err := rows.Scan(&n.ID, &n.Region, &n.Online, &n.Disabled, &n.Capacity, &reportedPort, &host, &ipv4, &httpPort, &httpsPort, &socksPort); err != nil {
+		if err := rows.Scan(&n.ID, &n.Region, &n.Online, &n.Disabled, &n.Capacity, &reportedPort, &n.SOCKS5Port, &host, &ipv4, &httpPort, &httpsPort, &socksPort); err != nil {
 			return err
 		}
 		index := slices.IndexFunc(*nodes, func(existing nodeStatus) bool { return existing.ID == n.ID })
@@ -90,6 +92,10 @@ func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admi
 		}
 		n.Online = n.Online && !n.Disabled
 		n.HTTPReady = n.PublicIPv4 != "" && n.Online && reportedPort > 0 && n.HTTPPort == reportedPort
+		n.SOCKS5Ready = n.PublicIPv4 != "" && n.Online && n.SOCKS5Port > 0 && n.SOCKS5Port != n.HTTPSPort && n.SOCKS5Port != n.SOCKSPort && n.SOCKS5Port != n.HTTPPort
+		if !admin && !n.SOCKS5Ready {
+			n.SOCKS5Port = 0
+		}
 		if index >= 0 {
 			(*nodes)[index] = n
 		} else if admin || host != nil {

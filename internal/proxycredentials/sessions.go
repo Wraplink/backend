@@ -61,18 +61,21 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
 }
 
 // RegisterNode reserves a dedicated proxy-prefixed identity, without advertising DNS routing capacity.
-func (s Store) RegisterNode(ctx context.Context, node, region string, capacity int, httpPort ...int) error {
-	port := 0
-	if len(httpPort) > 0 {
-		port = httpPort[0]
+func (s Store) RegisterNode(ctx context.Context, node, region string, capacity int, ports ...int) error {
+	var httpPort, socksPort int
+	if len(ports) > 0 {
+		httpPort = ports[0]
 	}
-	if len(node) < 7 || len(node) > 128 || node[:6] != "proxy-" || len(region) == 0 || len(region) > 64 || capacity < 1 || capacity > 1000000 || port < 0 || port > 65535 {
+	if len(ports) > 1 {
+		socksPort = ports[1]
+	}
+	if len(node) < 7 || len(node) > 128 || node[:6] != "proxy-" || len(region) == 0 || len(region) > 64 || capacity < 1 || capacity > 1000000 || httpPort < 0 || httpPort > 65535 || socksPort < 0 || socksPort > 65535 || (socksPort != 0 && socksPort == httpPort) {
 		return errors.New("invalid proxy node")
 	}
-	tag, err := s.DB.Exec(ctx, `INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,last_seen_at,proxy_capacity,proxy_http_port)
- VALUES($1,$2,0,0,'online',now(),$3,$4)
- ON CONFLICT(id) DO UPDATE SET last_seen_at=now(),status='online',proxy_capacity=EXCLUDED.proxy_capacity,proxy_http_port=EXCLUDED.proxy_http_port
- WHERE network_agent_health.region=EXCLUDED.region AND network_agent_health.sni_capacity=0 AND network_agent_health.route_capacity=0`, node, region, capacity, port)
+	tag, err := s.DB.Exec(ctx, `INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,last_seen_at,proxy_capacity,proxy_http_port,proxy_socks5_port)
+ VALUES($1,$2,0,0,'online',now(),$3,$4,$5)
+ ON CONFLICT(id) DO UPDATE SET last_seen_at=now(),status='online',proxy_capacity=EXCLUDED.proxy_capacity,proxy_http_port=EXCLUDED.proxy_http_port,proxy_socks5_port=EXCLUDED.proxy_socks5_port
+ WHERE network_agent_health.region=EXCLUDED.region AND network_agent_health.sni_capacity=0 AND network_agent_health.route_capacity=0`, node, region, capacity, httpPort, socksPort)
 	if err != nil {
 		return err
 	}
