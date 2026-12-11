@@ -25,7 +25,7 @@ When `httpReady` is true, use `publicIpv4:httpPort` in the PS5 proxy settings. U
 
 ## Destination CIDR restrictions
 
-Apply migration 129. An administrator with Domain Policies permission can GET
+Apply Backend migrations through at least 129 before starting Backend or upgrading Edge Proxy. Open **Admin → Domain resolution policies → Proxy destination restrictions** to manage the list. An administrator with Domain Policies permission can GET
 or PUT `/api/v1/admin/network/proxy-blocked-networks`. The request and response
 are JSON arrays of canonical IPv4 and IPv6 CIDRs. A PUT replaces the full list
 atomically. Send an empty array to clear the list. At most 1024 entries are
