@@ -103,7 +103,7 @@ func (r *Repository) releaseIPReservation(ctx context.Context, id uuid.UUID) err
 		return err
 	}
 	result, err := tx.Exec(ctx, `UPDATE network_entitlements
-		SET status = 'revoked', revoked_at = statement_timestamp(), updated_at = statement_timestamp()
+		SET disconnect_reason='ADMIN_DISCONNECTED', status = 'revoked', revoked_at = statement_timestamp(), updated_at = statement_timestamp()
 		WHERE id = $1 AND status = 'active'`, id)
 	if err != nil {
 		return err

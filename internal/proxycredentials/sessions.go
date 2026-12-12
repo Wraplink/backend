@@ -22,6 +22,7 @@ type SessionReport struct {
 	ReservationID              uuid.UUID
 	ClientIP                   string
 	ConnectedAt                time.Time
+	LastActivityAt             *time.Time
 	UploadBytes, DownloadBytes int64
 	Closed                     bool
 }
@@ -39,12 +40,15 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
 	if err != nil || ip.Zone() != "" || node == "" || v.SessionID == uuid.Nil || v.ReservationID == uuid.Nil || v.UploadBytes < 0 || v.DownloadBytes < 0 || v.ConnectedAt.IsZero() {
 		return errInvalidReport
 	}
+	if v.LastActivityAt != nil && v.LastActivityAt.After(time.Now().Add(maxSessionClockLead)) {
+		return errClockLead
+	}
 	if v.ConnectedAt.After(time.Now().Add(maxSessionClockLead)) {
 		return errClockLead
 	}
 	var reported int
 	err = s.DB.QueryRow(ctx, `WITH reported AS (INSERT INTO network_sessions(agent_id,agent_session_id,user_id,subscription_id,client_ip,mode,protocol,connected_at,last_activity_at,last_report_at,upload_bytes,download_bytes,state,disconnected_at,proxy_credential_id)
- SELECT r.node_id,$2,c.user_id,r.subscription_id,$3::inet,'proxy',$9,$4,GREATEST(now(),$4::timestamptz),now(),$5,$6,
+ SELECT r.node_id,$2,c.user_id,r.subscription_id,$3::inet,'proxy',$9,$4,GREATEST(COALESCE($10::timestamptz,now()),$4::timestamptz),now(),$5,$6,
  CASE WHEN $7 THEN 'disconnected' ELSE 'online' END,CASE WHEN $7 THEN GREATEST(now(),$4::timestamptz) ELSE NULL END,c.id
  FROM proxy_usage_reservations r JOIN proxy_credentials c ON c.id=r.credential_id
  JOIN user_subscriptions sub ON sub.id=r.subscription_id AND sub.user_id=c.user_id
@@ -53,7 +57,7 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
  WHERE e.id=c.entitlement_id AND e.client_ip=$3::inet))
  AND ($7 OR ((c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
  WHERE a.id=c.id AND a.subscription_id=sub.id)) AND c.revoked_at IS NULL AND u.account_status='active' AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now() AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)))
- ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=GREATEST(network_sessions.last_activity_at,EXCLUDED.last_activity_at),last_report_at=GREATEST(network_sessions.last_report_at,now()),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=COALESCE(network_sessions.disconnected_at,EXCLUDED.disconnected_at)
+ ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=CASE WHEN EXCLUDED.upload_bytes>network_sessions.upload_bytes OR EXCLUDED.download_bytes>network_sessions.download_bytes THEN GREATEST(network_sessions.last_activity_at,EXCLUDED.last_activity_at) ELSE network_sessions.last_activity_at END,last_report_at=GREATEST(network_sessions.last_report_at,now()),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=COALESCE(network_sessions.disconnected_at,EXCLUDED.disconnected_at)
  WHERE network_sessions.mode='proxy' AND network_sessions.protocol=EXCLUDED.protocol AND (network_sessions.state='online' OR ($7 AND network_sessions.state='disconnected'))
  AND network_sessions.proxy_credential_id=EXCLUDED.proxy_credential_id
  AND network_sessions.user_id=EXCLUDED.user_id AND network_sessions.subscription_id=EXCLUDED.subscription_id
@@ -63,12 +67,7 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
  DELETE FROM proxy_tunnel_tickets t USING reported
  WHERE $7 AND t.node_id=$1 AND t.tunnel_id::text=reported.agent_session_id
  )
-  , activity AS (
- UPDATE network_entitlements e SET last_activity_at=now()
- FROM proxy_usage_reservations r JOIN proxy_credentials c ON c.id=r.credential_id
- WHERE NOT $7 AND e.id=c.entitlement_id AND r.id=$8 AND EXISTS (SELECT 1 FROM reported)
- )
- SELECT count(*) FROM reported`, node, v.SessionID.String(), ip.Unmap().String(), v.ConnectedAt, v.UploadBytes, v.DownloadBytes, v.Closed, v.ReservationID, v.Protocol).Scan(&reported)
+ SELECT count(*) FROM reported`, node, v.SessionID.String(), ip.Unmap().String(), v.ConnectedAt, v.UploadBytes, v.DownloadBytes, v.Closed, v.ReservationID, v.Protocol, v.LastActivityAt).Scan(&reported)
 	if err != nil {
 		return err
 	}

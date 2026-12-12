@@ -56,7 +56,7 @@ func resolveSNIOwner(ctx context.Context,q sessionQueryer, clientIP string) (uui
  SELECT DISTINCT e.user_id,e.subscription_id
  FROM network_entitlements e
  JOIN user_subscriptions sub ON sub.id=e.subscription_id AND sub.user_id=e.user_id
- WHERE e.client_ip=$1::inet AND e.status='active'
+ WHERE e.client_ip=$1::inet AND e.status='active' AND network_live(e.last_activity_at)
  AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
  AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
  LIMIT 2`, clientIP)
@@ -88,7 +88,7 @@ func upsertSession(ctx context.Context,q sessionQueryer,s PersistentSession) (uu
   SELECT 1 FROM network_entitlements e
   JOIN user_subscriptions sub ON sub.id=e.subscription_id AND sub.user_id=e.user_id
   WHERE e.user_id=$2 AND e.subscription_id=$3
-   AND e.client_ip=$4::inet AND e.status='active'
+   AND e.client_ip=$4::inet AND e.status='active' AND network_live(e.last_activity_at)
    AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
    AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
    AND (
