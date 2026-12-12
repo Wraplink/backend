@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -65,11 +66,17 @@ func (n *node) activate(ctx context.Context, m manifest, at time.Time, offline b
 	if m.Schema != 1 || m.Settings == nil || m.Generation < 1 || m.Generation < n.last.Generation || at.After(time.Now().Add(time.Minute)) {
 		return ErrInvalid
 	}
-	if m.Generation == n.last.Generation && m.SHA256 != n.last.SHA256 {
+	if m.Generation == n.last.Generation && (m.SHA256 != n.last.SHA256 || m.Artifact != n.last.Artifact || !reflect.DeepEqual(m.Settings, n.last.Settings)) {
+		return ErrInvalid
+	}
+	if m.Checked.After(time.Now().Add(time.Minute)) {
 		return ErrInvalid
 	}
 	idx := n.index
-	if m.Artifact == 0 {
+	if !m.Settings.Enabled && (idx == nil || m.SHA256 != n.last.SHA256) {
+		// A disable must succeed even when a feed cannot be read.
+		idx = nil
+	} else if m.Artifact == 0 {
 		if m.SHA256 != "" {
 			return ErrInvalid
 		}
@@ -95,15 +102,21 @@ func (n *node) activate(ctx context.Context, m manifest, at time.Time, offline b
 			}
 		}
 	}
-	snap, e := Build(m.Generation, *m.Settings, idx)
-	if e != nil {
-		return e
+	var snap *Snapshot
+	if m.Generation == n.last.Generation && Current() != nil {
+		snap = Current().snap
+	} else {
+		var err error
+		snap, err = Build(m.Generation, *m.Settings, idx)
+		if err != nil {
+			return err
+		}
 	}
 	next := &State{snap: snap, until: at.Add(n.ttl), sourceUntil: m.Checked.Add(n.feedTTL)}
 	if !offline && n.path != "" {
 		b, _ := json.Marshal(cache{m, at})
-		if e = write(n.path, "manifest", append([]byte(Digest(b)), b...)); e != nil {
-			return e
+		if err := write(n.path, "manifest", append([]byte(Digest(b)), b...)); err != nil {
+			return err
 		}
 	}
 	n.last = m

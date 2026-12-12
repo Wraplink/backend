@@ -214,6 +214,9 @@ func (s *Snapshot) Decide(mode, host string) Decision {
 	if err != nil {
 		return Invalid
 	}
+	return s.classify(r, name)
+}
+func (s *Snapshot) classify(r rules, name string) Decision {
 	if matches(r.deny, name) {
 		return CustomDeny
 	}

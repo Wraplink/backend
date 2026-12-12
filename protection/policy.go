@@ -99,11 +99,11 @@ func (s *State) Check(mode, raw string) Result {
 	if e != nil {
 		return Result{Deny: true}
 	}
-	if s.snap.Decide(mode, n) != Pass || strict(r.options, n) {
+	if s.snap.classify(r, n) != Pass || strict(r.options, n) {
 		return Result{Deny: true}
 	}
 	target := provider(r.options, n)
-	if target != "" && (s.snap.Decide(mode, target) != Pass || strict(r.options, target)) {
+	if target != "" && (s.snap.classify(r, target) != Pass || strict(r.options, target)) {
 		return Result{Deny: true}
 	}
 	return Result{Target: target}

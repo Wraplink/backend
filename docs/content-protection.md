@@ -1,6 +1,6 @@
 # Content protection • Backend contract v1
 
-This change stages configuration and snapshots. No traffic is filtered until consumers implement and acknowledge this contract. Do not enable on a live fleet. The migration starts disabled, with no selected modes or sources. Existing domain and accounting tables and responses remain unchanged.
+Require matching node acknowledgments before rollout. See the platform rollout guide and test results. The migration starts disabled, with no selected modes or sources. Existing domain and accounting tables and responses remain unchanged.
 
 ## Configure and operate
 
@@ -24,11 +24,20 @@ Admin base path is /api/v1/admin/network/content-protection. Existing authentica
 |PUT /settings|{"generation":4,"settings":{"enabled":false,"modes":{"proxy":{"adult":true,"allow":["ok.example.test"],"deny":["blocked.example.test"]}}}}|
 |POST /rollback|{"generation":5,"snapshot":1} selects a retained integrity-checked artifact under a new generation.|
 
-Mode keys are gaming, developer and proxy. An absent key has no effect. Adult activation requires a valid snapshot. A mode accepts at most 4096 exceptions. Safe search, YouTube and strict flags can be staged while disabled. Category-only v1 rejects enabling these pending provider verification and consumer support.
+Mode keys are gaming, developer and proxy. An absent key has no effect. Adult activation requires a valid snapshot. A mode accepts at most 4096 exceptions. Safe search, YouTube and strict flags can be staged while disabled. Verify provider behavior in the target region before enabling.
 
 Nodes use GET /api/v1/internal/network/content-protection over authenticated TLS with the existing X-Network-Control-Key. Require schema 1 and a positive generation. Read settings, checked_at, artifact and sha256. Fetch the active artifact via the same endpoint with ?artifact=ID. On an outdated ID refresh the manifest. The body is a sorted, unique sequence of lowercase IDNA ASCII names with LF terminators. Hash the exact bytes and validate before activation. Never log the key, body or browsing data.
 
-Consumers must retain existing hard denials and authorization. Evaluate each name and alias independently. Custom deny wins, allow suppresses adult matches only, and Pass resumes ordinary routing and address validation. Recheck active sessions on generation change. A missing mandatory snapshot must fail closed. Before rollout add consumer persistence, freshness, scoped readiness, acknowledgment, canary targeting and monitoring. This API exposes desired state only.
+Consumers must retain existing hard denials and authorization. Evaluate each name and alias independently. Custom deny wins, allow suppresses adult matches only, and Pass resumes ordinary routing and address validation. Recheck active sessions on generation change. A missing mandatory snapshot must fail closed. Nodes POST /ack on the internal base path after atomic activation and during refresh. Compare generation and digest and require ready status within two minutes. Compare reporting nodes with inventory to identify missing nodes.
+
+## Restricted destinations
+
+- www.google.com, images.google.com and www.google on ca, co.uk, de, fr, com.au and co.in use forcesafesearch.google.com.
+- bing.com and www.bing.com use strict.bing.com.
+- duckduckgo.com and www.duckduckgo.com use safe.duckduckgo.com.
+- www.youtube.com, m.youtube.com, youtubei.googleapis.com, youtube.googleapis.com and www.youtube-nocookie.com use restrict.youtube.com.
+
+The local lab checks synthetic records. Requests to [Google](https://support.google.com/websearch/answer/186669?hl=en), [YouTube](https://support.google.com/a/answer/6214622?hl=en), [Bing](https://www.bing.com/safesearch/help) and [DuckDuckGo](https://duckduckgo.com/duckduckgo-help-pages/features/safe-search/) returned HTTP 403 here. Confirm current vendor instructions, certificate validity and forced results including Images before production use.
 
 ## Measurements
 
@@ -40,6 +49,6 @@ Run `go test ./protection -bench . -benchmem -benchtime=250ms -v` on Linux. A su
 |500,000|582 ms|603 ms|39.96 MB|3.54 ns|552 ns|
 |1,000,000|1317 ms|1419 ms|79.92 MB|3.72 ns|494 ns|
 
-Single local run on Linux amd64, Xeon Platinum 8573C, GOMAXPROCS=2. Zero allocations per measured ASCII lookup. Excludes artifact construction, network traffic and peak memory during replacement. Budget for concurrent old and new indexes plus input buffers. Disabled timings measure the overlay alone. End-to-end regressions remain unmeasured.
+Single local run on Linux amd64, Xeon Platinum 8573C, GOMAXPROCS=2. Zero allocations per measured ASCII lookup. Excludes artifact construction, network traffic and peak memory during replacement. Budget for concurrent old and new indexes plus input buffers. Disabled timings measure the overlay alone. See platform/docs/content-protection-results.md for service measurements.
 
 CI runs the two packages under the race detector. TEST_DATABASE_URL must point to a disposable database. The lifecycle test creates an isolated schema and exercises up/down/up, conditional refresh, failure retention, stale writes, rollback, corruption and disable.
