@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -114,4 +116,82 @@ func TestAdminRemoveEdgePostgres(t *testing.T) {
 		t.Fatalf("removed node delete status=%d want 404", status)
 	}
 
+}
+
+func TestRemovalDependenciesPostgres(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires migrated PostgreSQL")
+	}
+	ctx := t.Context()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	id := uuid.NewString()
+	user := uuid.New()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO network_agent_health(id,status) VALUES($1,'offline')", id)
+	defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", id)
+	exec("INSERT INTO users(id,email,full_name) VALUES($1,$2,'test')", user, user.String()+"@example.invalid")
+	defer db.Exec(context.Background(), "DELETE FROM users WHERE id=$1", user)
+	exec("INSERT INTO plans(id,code,name,price_minor,currency,duration_days,data_limit_bytes) VALUES($1,$2,'test',0,'USD',1,1024)", user, user.String())
+	defer db.Exec(context.Background(), "DELETE FROM plans WHERE id=$1", user)
+	exec("INSERT INTO user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes,status,starts_at,expires_at) VALUES($1,$1,$1,$2,'test',0,'USD',1,1024,'active',now(),now()+interval '1 day')", user, user.String())
+	defer db.Exec(context.Background(), "DELETE FROM user_subscriptions WHERE id=$1", user)
+	exec("INSERT INTO network_sessions(agent_id,agent_session_id,user_id,subscription_id,client_ip,mode,protocol,connected_at,last_activity_at,last_report_at) VALUES($1,'session',$2,$2,'192.0.2.1','sni','tcp',now()-interval '10 minutes',now()-interval '5 minutes',now())", id, user)
+	defer db.Exec(context.Background(), "DELETE FROM network_sessions WHERE agent_id=$1", id)
+	router := chi.NewRouter()
+	router.Delete("/nodes/{type}/{id}", NewHandler(NewStore(), "test", time.Minute, db).AdminRemoveNode)
+	check := func(kind string, status int, code string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("DELETE", "/nodes/"+kind+"/"+id, nil))
+		if rec.Code != status || !strings.Contains(rec.Body.String(), code) {
+			t.Fatalf("got %d %s want %d %s", rec.Code, rec.Body.String(), status, code)
+		}
+	}
+	check("edge", 409, "active_sessions")
+	exec("UPDATE network_sessions SET last_report_at=now()-interval '5 minutes' WHERE agent_id=$1", id)
+	exec("INSERT INTO network_allocations(id,domain,type,state,agent_id,revision,expires_at) VALUES(gen_random_uuid(),$1,'sni','assigned',$1,1,now()+interval '1 minute')", id)
+	defer db.Exec(context.Background(), "DELETE FROM network_allocations WHERE agent_id=$1", id)
+	check("edge", 409, "active_allocations")
+	exec("UPDATE network_allocations SET expires_at=now()-interval '1 minute' WHERE agent_id=$1", id)
+	// A dependent table unknown to the handler forces failure at the final DELETE.
+	table := "removal_guard_" + strings.ReplaceAll(id, "-", "")
+	exec("CREATE TABLE " + table + "(agent text REFERENCES network_agent_health(id))")
+	defer db.Exec(context.Background(), "DROP TABLE "+table)
+	exec("INSERT INTO "+table+" VALUES($1)", id)
+	check("edge", 409, "dependent_record")
+	verify := func(want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(ctx, "SELECT (SELECT count(*) FROM network_sessions WHERE agent_id=$1)+(SELECT count(*) FROM network_allocations WHERE agent_id=$1)", id).Scan(&n); err != nil || n != want {
+			t.Fatalf("dependencies %d want %d err %v", n, want, err)
+		}
+	}
+	verify(2)
+	snapshotRevision := func() int64 {
+		var rev int64
+		if err := db.QueryRow(ctx, "SELECT last_value FROM network_agent_health_revision_seq").Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	before := snapshotRevision()
+	exec("DELETE FROM " + table)
+	check("edge", 204, "")
+	verify(0)
+	if snapshotRevision() <= before {
+		t.Fatal("agent snapshot revision did not advance")
+	}
+	exec("INSERT INTO network_agent_health(id,proxy_capacity,last_seen_at) VALUES($1,1,now()-interval '5 minutes')", id)
+	check("edge", 409, "type_changed")
+	check("proxy", 204, "")
 }

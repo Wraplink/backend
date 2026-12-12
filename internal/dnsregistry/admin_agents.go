@@ -9,6 +9,7 @@ import (
 // AdminAgents exposes Backend-authoritative agent health to authenticated administrators.
 // The caller must enforce administrator authorization at the router.
 func (h *Handler) AdminAgents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if h.db == nil {
 		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		return
@@ -43,7 +44,7 @@ func (h *Handler) AdminAgents(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "agent health unavailable", 500)
 			return
 		}
-		a.Online = h.offlineAfter > 0 && a.Status == "online" && time.Since(a.LastSeenAt) < h.offlineAfter
+		a.Online = agentOnline(a.Status, a.LastSeenAt, h.offlineAfter)
 		switch {
 		case !a.Online:
 			a.FullRouteStatus = "offline"

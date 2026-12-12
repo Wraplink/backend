@@ -99,6 +99,7 @@ func writeJSONError(w http.ResponseWriter, status int, message string) {
 }
 
 func (h *Handler) AdminNodes(w http.ResponseWriter,r *http.Request) {
+ w.Header().Set("Cache-Control","no-store")
  nodes:=h.store.List(0)
  cutoff:=time.Now().UTC().Add(-h.offlineAfter)
  result:=make([]map[string]any,0,len(nodes))
