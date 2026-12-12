@@ -67,7 +67,7 @@ func (r *Repository) submitDisconnect(ctx context.Context, sessionID, actorID uu
 	err = r.DB.QueryRow(ctx, `
  INSERT INTO network_disconnect_commands(network_session_id,agent_id,actor_user_id,reason,idempotency_key,requested_by_owner)
  SELECT id,agent_id,$2,$3,$4,$5 FROM network_sessions s
- WHERE id=$1 AND (NOT $5::boolean OR (s.user_id=$2 AND `+activeSessionPredicate+`)) AND state='online' AND mode IN ('sni','proxy') AND protocol='tcp'
+ WHERE id=$1 AND (NOT $5::boolean OR (s.user_id=$2 AND `+activeSessionPredicate+`)) AND state='online' AND (mode='proxy' OR (mode='sni' AND protocol='tcp'))
  AND last_report_at >= now() - interval '2 minutes'
  ON CONFLICT(actor_user_id,idempotency_key)
  DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key
@@ -106,7 +106,7 @@ func (r *Repository) PendingForAgent(ctx context.Context, agentID string, limit 
  FROM network_disconnect_commands c
  JOIN network_sessions s ON s.id=c.network_session_id AND s.agent_id=c.agent_id
  WHERE c.agent_id=$1 AND c.state='pending' AND (s.state='online' OR (s.mode='proxy' AND s.state='disconnected'))
- AND s.mode IN ('sni','proxy') AND s.protocol='tcp'
+ AND (s.mode='proxy' OR (s.mode='sni' AND s.protocol='tcp'))
  AND s.last_report_at >= now() - interval '2 minutes'
  AND c.created_at >= now() - interval '2 minutes'
  ORDER BY c.created_at,c.id LIMIT $2`, agentID, limit)
@@ -171,7 +171,7 @@ func (r *Repository) Acknowledge(ctx context.Context, agentID string, commandID 
 	}
 	if outcome == CommandSucceeded {
 		// A Proxy relay can record its final counters before acknowledging the command.
-		tag, updateErr := tx.Exec(ctx, `UPDATE network_sessions SET state='disconnected',disconnected_at=COALESCE(disconnected_at,now()) WHERE id=$1 AND agent_id=$2 AND (state='online' OR (mode='proxy' AND state='disconnected')) AND mode IN ('sni','proxy') AND protocol='tcp'`, sessionID, agentID)
+		tag, updateErr := tx.Exec(ctx, `UPDATE network_sessions SET state='disconnected',disconnected_at=COALESCE(disconnected_at,now()) WHERE id=$1 AND agent_id=$2 AND (state='online' OR (mode='proxy' AND state='disconnected')) AND (mode='proxy' OR (mode='sni' AND protocol='tcp'))`, sessionID, agentID)
 		if updateErr != nil {
 			return updateErr
 		}

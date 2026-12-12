@@ -49,7 +49,7 @@ func TestProxyNodeIPv4EndpointsPostgres(t *testing.T) {
 	second := "proxy-" + uuid.NewString()
 	legacy := "proxy-" + uuid.NewString()
 	for _, node := range []string{first, second, legacy} {
-		if err := store.RegisterNode(ctx, node, "test", 16, 8080); err != nil {
+		if err := store.RegisterNode(ctx, node, "test", 16, 8080, 1081); err != nil {
 			t.Fatal(err)
 		}
 		defer pool.Exec(ctx, "DELETE FROM network_agent_health WHERE id=$1", node)
@@ -83,7 +83,7 @@ func TestProxyNodeIPv4EndpointsPostgres(t *testing.T) {
 	expected := map[string]string{first: "1.1.1.1", second: "9.9.9.9", legacy: ""}
 	for _, node := range nodes {
 		if node.PublicIPv4 != expected[node.ID] || node.HTTPReady != (node.ID != legacy) ||
-			node.Host == "" || node.HTTPSPort != 8443 || node.SOCKSPort != 1080 {
+			node.Host == "" || node.HTTPSPort != 8443 || node.SOCKSPort != 1080 || node.SOCKS5Ready != (node.ID != legacy) {
 			t.Errorf("wrong endpoint: %+v", node)
 		}
 		delete(expected, node.ID)

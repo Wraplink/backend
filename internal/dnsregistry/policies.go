@@ -148,6 +148,12 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
 			return
 		}
 		response["managed_blocks"] = managed
+		networks, err := h.proxyBlockedNetworks(r.Context())
+		if err != nil {
+			writeJSONError(w, 500, "cannot list Proxy network restrictions")
+			return
+		}
+		response["proxy_blocked_networks"] = networks
 	}
 	writeJSON(w, 200, response)
 }
