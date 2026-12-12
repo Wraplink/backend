@@ -178,9 +178,6 @@ func (r *Repository) activateOnce(
 	if existing != nil &&
 		existing.SubscriptionID == subscription.ID &&
 		existing.ClientIP == clientIPText {
-		if _, err := tx.Exec(ctx, "UPDATE network_entitlements SET last_activity_at = now(), updated_at = now() WHERE id = $1", existing.ID); err != nil {
-			return nil, fmt.Errorf("renew connection activity: %w", err)
-		}
 		existing.Status = "active"
 		existing.PlanCode = subscription.PlanCode
 		existing.DataLimitBytes = subscription.DataLimitBytes
@@ -309,10 +306,11 @@ func (r *Repository) Current(
 			host(e.client_ip),
 			CASE
 				WHEN s.status = 'active'
+				 AND EXISTS (SELECT FROM users u WHERE u.id=e.user_id AND u.account_status='active')
 				 AND s.starts_at <= now()
 				 AND s.expires_at > now()
 				 AND (s.unlimited_bandwidth OR s.used_bytes < s.data_limit_bytes)
-                 AND e.last_activity_at >= now() - INTERVAL '30 minutes'
+                 AND network_live(e.last_activity_at)
                  AND (COALESCE(m.mode,'gaming') <> 'proxy' OR (
                     EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a WHERE a.entitlement_id=e.id)
                     AND EXISTS (SELECT 1 FROM ready_proxy_ip_nodes)
@@ -419,7 +417,7 @@ func (r *Repository) deactivateOnce(ctx context.Context, userID uuid.UUID) error
 		}
 	}
 	result, err := tx.Exec(ctx, `UPDATE network_entitlements
-		SET status = 'revoked', revoked_at = now(), updated_at = now()
+		SET disconnect_reason='USER_DISCONNECTED', status = 'revoked', revoked_at = now(), updated_at = now()
 		WHERE user_id = $1 AND status = 'active'`, userID)
 	if err != nil {
 		return fmt.Errorf("deactivate network entitlement: %w", err)
@@ -513,12 +511,12 @@ func (r *Repository) Snapshot(
 		FROM network_entitlements e
 		JOIN user_subscriptions s ON s.id = e.subscription_id
 		LEFT JOIN user_connection_modes m ON m.user_id = e.user_id
-		WHERE e.status = 'active'
+		WHERE e.status = 'active' AND EXISTS (SELECT FROM users u WHERE u.id=e.user_id AND u.account_status='active')
 		  AND s.status = 'active'
 		  AND s.starts_at <= now()
 		  AND s.expires_at > now()
 		  AND (s.unlimited_bandwidth OR s.used_bytes < s.data_limit_bytes)
-          AND e.last_activity_at >= now() - INTERVAL '30 minutes'
+          AND network_live(e.last_activity_at)
 		ORDER BY e.client_ip, e.id
 	`
 
@@ -616,7 +614,7 @@ func currentEntitlementForUpdate(
 			activated_at
 		 FROM network_entitlements
 		 WHERE user_id = $1
-		   AND status = 'active'
+		   AND status = 'active' AND network_live(last_activity_at)
 		 LIMIT 1
 		 FOR UPDATE`,
 		userID,
@@ -649,7 +647,7 @@ func ensureClientIPAvailable(
 		SET status = 'revoked', revoked_at = now(), updated_at = now()
 		WHERE e.client_ip = $1::inet AND e.status = 'active'
 		  AND (
-			e.last_activity_at < now() - INTERVAL '30 minutes'
+			NOT network_live(e.last_activity_at)
 			OR NOT EXISTS (
 				SELECT 1 FROM user_subscriptions s
 				WHERE s.id = e.subscription_id

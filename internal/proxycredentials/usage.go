@@ -143,7 +143,7 @@ func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
 		AND (edge_entitlement_id IS NULL OR EXISTS (
 			SELECT 1 FROM network_entitlements e JOIN user_subscriptions sub ON sub.id=e.subscription_id
 			JOIN users u ON u.id=sub.user_id WHERE e.id=proxy_usage_reservations.edge_entitlement_id
-			AND e.status='active' AND sub.status='active' AND sub.expires_at>clock_timestamp() AND u.account_status='active'))
+			AND e.status='active' AND network_live(e.last_activity_at) AND sub.status='active' AND sub.expires_at>clock_timestamp() AND u.account_status='active'))
 		AND (route_allocation_id IS NULL OR EXISTS (
 			SELECT 1 FROM network_allocations a
 			WHERE a.id=proxy_usage_reservations.route_allocation_id

@@ -23,6 +23,9 @@ type activeSession struct {
 	ClientIP         string     `json:"clientIp"`
 	ConnectedAt      time.Time  `json:"connectedAt"`
 	LastHeartbeat    time.Time  `json:"lastHeartbeat"`
+	LastActivityAt   time.Time  `json:"lastActivityAt"`
+	LastReportAt     time.Time  `json:"lastReportAt"`
+	NodeHeartbeat    time.Time  `json:"nodeHeartbeat"`
 	Status           Status     `json:"status"`
 	UploadBytes      int64      `json:"uploadBytes"`
 	DownloadBytes    int64      `json:"downloadBytes"`
@@ -35,7 +38,7 @@ const activeSessionLimit = 100
 func (r *Repository) userSessions(ctx context.Context, owner uuid.UUID) ([]activeSession, error) {
 	rows, err := r.DB.Query(ctx, `
 		SELECT s.id, s.agent_id, a.region, s.mode, s.protocol, host(s.client_ip),
-			s.connected_at, s.last_report_at, s.state, s.upload_bytes, s.download_bytes,
+			s.connected_at, s.last_activity_at, s.last_report_at, a.last_seen_at, s.state, s.upload_bytes, s.download_bytes,
 			(s.mode='proxy' OR (s.mode='sni' AND s.protocol='tcp')), c.id
 		FROM network_sessions s
 		JOIN network_agent_health a ON a.id=s.agent_id
@@ -52,11 +55,11 @@ func (r *Repository) userSessions(ctx context.Context, owner uuid.UUID) ([]activ
 	for rows.Next() {
 		var s activeSession
 		if err := rows.Scan(&s.ID, &s.AgentID, &s.Region, &s.Mode, &s.Protocol, &s.ClientIP, &s.ConnectedAt,
-			&s.LastHeartbeat, &s.Status, &s.UploadBytes, &s.DownloadBytes, &s.CanDisconnect, &s.PendingCommandID); err != nil {
+			&s.LastActivityAt, &s.LastReportAt, &s.NodeHeartbeat, &s.Status, &s.UploadBytes, &s.DownloadBytes, &s.CanDisconnect, &s.PendingCommandID); err != nil {
 			return nil, err
 		}
 		s.ConnectedAt = s.ConnectedAt.UTC()
-		s.LastHeartbeat = s.LastHeartbeat.UTC()
+		s.LastHeartbeat = s.LastReportAt.UTC() // Legacy field used by older dashboards.
 		items = append(items, s)
 	}
 	return items, rows.Err()

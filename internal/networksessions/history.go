@@ -39,6 +39,11 @@ func (r *Repository) RunObservations(ctx context.Context, logger *slog.Logger) {
 	var nextCleanup time.Time
 	for ctx.Err() == nil {
 		runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		// Lock only the expired candidates. A concurrent traffic update either
+		// wins the row lock or sees the revoked state and cannot resurrect it.
+		if _, err := r.DB.Exec(runCtx, `SELECT expire_idle_networks()`); err != nil && ctx.Err() == nil {
+			logger.Warn("network inactivity cleanup failed", "error", err)
+		}
 		if err := r.recordObservation(runCtx); err != nil && ctx.Err() == nil {
 			logger.Warn("network session observation failed", "error", err)
 		}

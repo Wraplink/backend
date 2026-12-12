@@ -198,6 +198,7 @@ func NewRouter(
 		r.Post("/api/v1/internal/network/agents/forwarding-health", routeInventoryHandler.ReportForwardingHealth)
 		r.Get("/api/v1/internal/network/managed-domains", dnsDomainsHandler.Snapshot)
 		r.Post("/api/v1/internal/network/dns-queries/batch", dnsRegistryHandler.IngestDNSQueries)
+		r.Post("/api/v1/internal/network/dns-activity", dnsRegistryHandler.DNSActivity)
 	}
 
 	r.Route("/api/v1/admin/dns/domains", func(r chi.Router) {
@@ -218,6 +219,8 @@ func NewRouter(
 		}
 
 		monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
+		manage.Get("/connection-lifecycle", dnsRegistryHandler.ConnectionLifecycle)
+		manage.Put("/connection-lifecycle", dnsRegistryHandler.ConnectionLifecycle)
 		manage.Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
 		monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
 		monitor.Get("/dns-queries", dnsRegistryHandler.AdminDNSQueries)

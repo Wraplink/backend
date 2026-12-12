@@ -115,11 +115,11 @@ func (r *Repository) ApplyEdgeUsageReport(ctx context.Context, edge EdgeUsageRep
 		if err != nil { return nil, fmt.Errorf("update subscription usage: %w", err) }
 		if _, err := tx.Exec(ctx, `
 			UPDATE network_entitlements
-			SET last_activity_at = GREATEST(last_activity_at, $2), updated_at = now()
+			SET last_activity_at = GREATEST(last_activity_at, LEAST($2,now())), updated_at = now()
 			WHERE subscription_id = $1 AND client_ip = $3::inet
 			AND status = 'active' AND activated_at <= $2
-			AND last_activity_at >= now() - INTERVAL '30 minutes'`,
-			subscriptionID, report.ReportedAt, edge.ClientIP); err != nil {
+			AND network_live(last_activity_at) AND $4::bigint > 0`,
+			subscriptionID, edge.EndedAt, edge.ClientIP, total); err != nil {
 			return nil, fmt.Errorf("record edge activity: %w", err)
 		}
 	}
