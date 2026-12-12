@@ -283,6 +283,10 @@ func main() {
 	googleHandler := auth.NewGoogleAuthHandler(db, loginService, logger, cfg.App.FrontendURL,
 		os.Getenv("GOOGLE_OAUTH_CLIENT_ID"), os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET"),
 		os.Getenv("GOOGLE_OAUTH_REDIRECT_URI"), cfg.App.Environment == "production")
+	if err := googleHandler.ConfigureHTTPProxy(os.Getenv("GOOGLE_OAUTH_PROXY_ENABLED"), os.Getenv("GOOGLE_OAUTH_PROXY_URL"), os.Getenv("GOOGLE_OAUTH_HTTP_TIMEOUT")); err != nil {
+		logger.Error("invalid Google OAuth HTTP configuration", "error", err)
+		os.Exit(1)
+	}
 	logoutHandler := auth.NewLogoutHandler(logoutService, cfg.App.Environment == "production")
 	resendVerificationHandler := auth.NewResendVerificationHandler(resendVerificationService, resendVerificationEmailLimiter, emailSender)
 	emailVerificationHandler := auth.NewEmailVerificationHandler(emailVerificationService)
