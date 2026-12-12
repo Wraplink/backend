@@ -8,6 +8,14 @@ import (
 	"time"
 )
 
+// Only the edge-reported connection time gets a skew allowance. Ticket,
+// quota, subscription and authorization deadlines remain server-controlled.
+const maxSessionClockLead = 2 * time.Second
+
+var errInvalidReport = errors.New("invalid session report")
+var errClockLead = errors.New("proxy session clock ahead")
+var errReportRejected = errors.New("session report rejected")
+
 type SessionReport struct {
 	Protocol                   string `json:"protocol,omitempty"`
 	SessionID                  uuid.UUID
@@ -25,16 +33,19 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
 		v.Protocol = "tcp"
 	}
 	if v.Protocol != "tcp" && v.Protocol != "udp" {
-		return errors.New("invalid proxy session protocol")
+		return errInvalidReport
 	}
 	ip, err := netip.ParseAddr(v.ClientIP)
-	if err != nil || ip.Zone() != "" || node == "" || v.SessionID == uuid.Nil || v.ReservationID == uuid.Nil || v.UploadBytes < 0 || v.DownloadBytes < 0 || v.ConnectedAt.IsZero() || v.ConnectedAt.After(time.Now()) {
-		return errors.New("invalid session report")
+	if err != nil || ip.Zone() != "" || node == "" || v.SessionID == uuid.Nil || v.ReservationID == uuid.Nil || v.UploadBytes < 0 || v.DownloadBytes < 0 || v.ConnectedAt.IsZero() {
+		return errInvalidReport
+	}
+	if v.ConnectedAt.After(time.Now().Add(maxSessionClockLead)) {
+		return errClockLead
 	}
 	var reported int
 	err = s.DB.QueryRow(ctx, `WITH reported AS (INSERT INTO network_sessions(agent_id,agent_session_id,user_id,subscription_id,client_ip,mode,protocol,connected_at,last_activity_at,last_report_at,upload_bytes,download_bytes,state,disconnected_at,proxy_credential_id)
- SELECT r.node_id,$2,c.user_id,r.subscription_id,$3::inet,'proxy',$9,$4,now(),now(),$5,$6,
- CASE WHEN $7 THEN 'disconnected' ELSE 'online' END,CASE WHEN $7 THEN now() ELSE NULL END,c.id
+ SELECT r.node_id,$2,c.user_id,r.subscription_id,$3::inet,'proxy',$9,$4,GREATEST(now(),$4::timestamptz),now(),$5,$6,
+ CASE WHEN $7 THEN 'disconnected' ELSE 'online' END,CASE WHEN $7 THEN GREATEST(now(),$4::timestamptz) ELSE NULL END,c.id
  FROM proxy_usage_reservations r JOIN proxy_credentials c ON c.id=r.credential_id
  JOIN user_subscriptions sub ON sub.id=r.subscription_id AND sub.user_id=c.user_id
  JOIN users u ON u.id=c.user_id
@@ -42,7 +53,7 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
  WHERE e.id=c.entitlement_id AND e.client_ip=$3::inet))
  AND ($7 OR ((c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
  WHERE a.id=c.id AND a.subscription_id=sub.id)) AND c.revoked_at IS NULL AND u.account_status='active' AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now() AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)))
- ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=now(),last_report_at=now(),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=COALESCE(network_sessions.disconnected_at,EXCLUDED.disconnected_at)
+ ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=GREATEST(network_sessions.last_activity_at,EXCLUDED.last_activity_at),last_report_at=GREATEST(network_sessions.last_report_at,now()),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=COALESCE(network_sessions.disconnected_at,EXCLUDED.disconnected_at)
  WHERE network_sessions.mode='proxy' AND network_sessions.protocol=EXCLUDED.protocol AND (network_sessions.state='online' OR ($7 AND network_sessions.state='disconnected'))
  AND network_sessions.proxy_credential_id=EXCLUDED.proxy_credential_id
  AND network_sessions.user_id=EXCLUDED.user_id AND network_sessions.subscription_id=EXCLUDED.subscription_id
@@ -62,7 +73,7 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
 		return err
 	}
 	if reported != 1 {
-		return errors.New("session report rejected")
+		return errReportRejected
 	}
 	return nil
 }

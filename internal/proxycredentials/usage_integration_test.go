@@ -234,6 +234,20 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 	if err := store.ReportSession(ctx, node, session); err != nil {
 		t.Fatal(err)
 	}
+	ahead := session
+	ahead.SessionID = uuid.New()
+	ahead.ConnectedAt = time.Now().Add(time.Second).Truncate(time.Microsecond)
+	for _, closed := range []bool{false, false, true, true} {
+		ahead.Closed = closed
+		if err := store.ReportSession(ctx, node, ahead); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ahead.SessionID = uuid.New()
+	ahead.ConnectedAt = time.Now().Add(time.Minute)
+	if err := store.ReportSession(ctx, node, ahead); err != errClockLead {
+		t.Fatalf("future report: %v", err)
+	}
 	var sessionID uuid.UUID
 	var protocol string
 	if err := db.QueryRow(ctx, "SELECT id,protocol FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2", node, session.SessionID.String()).Scan(&sessionID, &protocol); err != nil {

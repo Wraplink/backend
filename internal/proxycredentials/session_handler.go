@@ -1,6 +1,10 @@
 package proxycredentials
 
-import "net/http"
+import (
+	"errors"
+	"github.com/jackc/pgx/v5/pgconn"
+	"net/http"
+)
 
 func (h *Handler) RegisterNode(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -39,6 +43,27 @@ func (h *Handler) ReportSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Store.ReportSession(r.Context(), in.Node, in.Report); err != nil {
+		// Fixed categories for authenticated nodes only. Never return SQL or input.
+		reason := "database"
+		var pg *pgconn.PgError
+		switch {
+		case errors.Is(err, errInvalidReport):
+			reason = "invalid_report"
+		case errors.Is(err, errClockLead):
+			reason = "clock_skew"
+		case errors.Is(err, errReportRejected):
+			reason = "ownership_or_state"
+		case errors.As(err, &pg):
+			switch pg.Code {
+			case "40P01":
+				reason = "deadlock"
+			case "40001":
+				reason = "serialization"
+			case "23514":
+				reason = "constraint"
+			}
+		}
+		w.Header().Set("X-Proxy-Report-Error", reason)
 		respond(w, 409, map[string]string{"error": "session rejected"})
 		return
 	}
