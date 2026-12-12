@@ -82,6 +82,9 @@ jobs:
             echo "Skipping targeted rollback: migration 107 is not the latest version ($version)"
           fi
 
+      - name: Content protection race and migration tests
+        run: go test -race -count=1 ./protection ./internal/contentprotection
+
       - name: Test before formatting audit
         run: go test ./...
 
