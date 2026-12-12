@@ -185,8 +185,11 @@ func (h *GoogleAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	query := r.URL.Query()
-	flow, ok := h.readFlow(r, query.Get("state"))
-	if !ok {
+	flow, failure := h.readFlow(r, query.Get("state"))
+	if failure != "" {
+		if h.logger != nil {
+			h.logger.Warn("Google callback rejected", "reason", failure)
+		}
 		h.redirect(w, r, googleFlow{}, googleFailed)
 		return
 	}
@@ -249,17 +252,23 @@ func (h *GoogleAuthHandler) setFlowCookie(w http.ResponseWriter, value string, m
 	})
 }
 
-func (h *GoogleAuthHandler) readFlow(r *http.Request, state string) (googleFlow, bool) {
+func (h *GoogleAuthHandler) readFlow(r *http.Request, state string) (googleFlow, string) {
 	var flow googleFlow
 	cookie, err := r.Cookie(h.flowCookieName())
-	if err != nil || subtle.ConstantTimeCompare([]byte(token.Hash(cookie.Value)), []byte(state)) != 1 {
-		return flow, false
+	if err != nil || cookie.Value == "" {
+		return flow, "missing_flow_cookie"
+	}
+	if subtle.ConstantTimeCompare([]byte(token.Hash(cookie.Value)), []byte(state)) != 1 {
+		return flow, "state_mismatch"
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(cookie.Value)
-	if err != nil || json.Unmarshal(payload, &flow) != nil || flow.Verifier == "" || !time.Now().Before(flow.ExpiresAt) {
-		return googleFlow{}, false
+	if err != nil || json.Unmarshal(payload, &flow) != nil || flow.Verifier == "" {
+		return googleFlow{}, "invalid_flow"
 	}
-	return flow, true
+	if !time.Now().Before(flow.ExpiresAt) {
+		return googleFlow{}, "expired_flow"
+	}
+	return flow, ""
 }
 
 type googleRedirectOutcome int
