@@ -57,4 +57,61 @@ func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant) {
 	if err = s.Settle(ctx, node, reservation.ID, 0, 0); err != nil {
 		t.Fatal(err)
 	}
+
+	for _, offset := range []time.Duration{
+		-100 * time.Millisecond, -84655 * time.Microsecond, -80 * time.Millisecond,
+		0, 80 * time.Millisecond, 84655 * time.Microsecond, 100 * time.Millisecond,
+	} {
+		t.Run("session-clock/"+offset.String(), func(t *testing.T) {
+			verifySessionClock(t, s, node, g, offset)
+		})
+	}
+}
+
+func verifySessionClock(t *testing.T, s Store, node string, g Grant, offset time.Duration) {
+	ctx := t.Context()
+	closing, err := s.issueTicket(ctx, node, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := s.reserve(ctx, node, g.CredentialID, 1, uuid.New(), true, closing.TunnelID, g.SubscriptionID, closing.Ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A lagging edge can timestamp a new tunnel before the database
+	// created its reservation. Ownership still comes from the bound ticket.
+	var created time.Time
+	if err := s.DB.QueryRow(ctx, "SELECT created_at FROM proxy_usage_reservations WHERE id=$1", reservation.ID).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	connected := time.Now().UTC().Truncate(time.Microsecond).Add(offset)
+	if offset < 0 {
+		connected = created.Add(offset)
+	}
+	report := SessionReport{SessionID: closing.TunnelID, ReservationID: reservation.ID, ClientIP: "192.0.2.9", ConnectedAt: connected}
+	for _, closed := range []bool{false, false, true, true} {
+		report.Closed = closed
+		if err := s.ReportSession(ctx, node, report); err != nil {
+			t.Fatalf("closed=%t: %v", closed, err)
+		}
+		if !closed {
+			changed := report
+			changed.ConnectedAt = connected.Add(time.Microsecond)
+			if err := s.ReportSession(ctx, node, changed); err != errReportRejected {
+				t.Fatalf("changed session identity: %v", err)
+			}
+		}
+	}
+	var ordered bool
+	if err := s.DB.QueryRow(ctx, `SELECT connected_at=$3 AND last_activity_at>=connected_at
+        AND disconnected_at>=connected_at AND state='disconnected'
+        FROM network_sessions WHERE agent_id=$1 AND agent_session_id=$2`, node, closing.TunnelID.String(), connected).Scan(&ordered); err != nil || !ordered {
+		t.Fatalf("stored timestamps inconsistent: %v", err)
+	}
+	if _, err = s.checkTicket(ctx, node, closing.TunnelID, closing.Ticket); err == nil {
+		t.Fatal("closed tunnel retained a usable ticket")
+	}
+	if err = s.Settle(ctx, node, reservation.ID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
 }
