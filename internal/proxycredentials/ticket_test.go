@@ -33,11 +33,17 @@ func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant) {
 	if _, err := s.checkTicket(ctx, node, ticket.TunnelID, ticket.Ticket); err == nil {
 		t.Fatal("rotated secret accepted")
 	}
-	if _, err := s.DB.Exec(ctx, "UPDATE proxy_tunnel_tickets SET expires_at=now() WHERE tunnel_id=$1", next.TunnelID); err != nil {
+	if _, err := s.DB.Exec(ctx, "UPDATE proxy_tunnel_tickets SET expires_at=clock_timestamp()-interval '100 milliseconds' WHERE tunnel_id=$1", next.TunnelID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.checkTicket(ctx, node, next.TunnelID, next.Ticket); err == nil {
 		t.Fatal("expired ticket accepted")
+	}
+	if _, err := s.renewTicket(ctx, node, next.TunnelID, next.Ticket); err == nil {
+		t.Fatal("session skew allowance extended an expired ticket")
+	}
+	if _, err := s.reserve(ctx, node, g.CredentialID, 1, uuid.New(), true, next.TunnelID, g.SubscriptionID, next.Ticket); err == nil {
+		t.Fatal("expired ticket reserved bandwidth")
 	}
 	closing, err := s.issueTicket(ctx, node, g)
 	if err != nil {

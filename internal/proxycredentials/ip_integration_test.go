@@ -135,6 +135,14 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	}
 	authIP(node, "192.0.2.1", http.StatusUnauthorized)
 
+	// Even a 100 ms overrun of the IP idle limit invalidates the grant.
+	exec("UPDATE network_entitlements SET last_activity_at=now()-interval '30 minutes 100 milliseconds' WHERE subscription_id=$1", subscription)
+	authIP(node, ip.String(), http.StatusUnauthorized)
+	if _, err := store.renewTicket(ctx, second, remote.TunnelID, remote.Ticket); err == nil {
+		t.Fatal("session skew tolerance extended IP authorization")
+	}
+	exec("UPDATE network_entitlements SET last_activity_at=now() WHERE subscription_id=$1", subscription)
+
 	// A shared SNI reservation already holds part of this subscription's quota.
 	sni, err := store.reserveSNI(ctx, "sni:"+node, uuid.New(), ip.String(), 768)
 	if err != nil {
