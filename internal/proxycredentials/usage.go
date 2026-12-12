@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -203,6 +204,7 @@ func (s Store) settle(ctx context.Context, node string, id uuid.UUID, upload, do
 	}
 	if settled {
 		if oldUp == upload && oldDown == download {
+			slog.DebugContext(ctx, "duplicate bandwidth settlement", "node", node)
 			return nil
 		}
 		return errors.New("conflicting settlement")

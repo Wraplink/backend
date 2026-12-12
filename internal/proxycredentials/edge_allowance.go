@@ -3,6 +3,7 @@ package proxycredentials
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -77,6 +78,7 @@ func (h EdgeAllowanceHandler) routes(action string, route bool) http.HandlerFunc
 			return
 		}
 		if err != nil {
+			slog.DebugContext(r.Context(), "edge allowance rejected", "node", node, "operation", action, "no_match", errors.Is(err, pgx.ErrNoRows))
 			respond(w, 409, map[string]string{"error": "allowance unavailable"})
 			return
 		}
