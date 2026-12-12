@@ -8,5 +8,6 @@
 - [x] Document Compose enrollment, canary and recovery.
 - [x] Run PostgreSQL service lab, race suites, lifecycle regression and load measurements. See platform/docs/content-protection-results.md.
 - [ ] Verify live provider behavior and distribution rights for the chosen feed.
-- [ ] Complete WebKit regression and physical console canary before production rollout.
+- [ ] Run physical console canary before production rollout.
+- [x] Complete hosted Chromium and WebKit regression.
 - [ ] Obtain coordinated review and separate deployment approval.
