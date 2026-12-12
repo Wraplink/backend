@@ -116,7 +116,7 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 	var remaining int64
 	err = tx.QueryRow(ctx, `WITH candidates AS (
 		SELECT e.id,e.subscription_id FROM network_entitlements e
-		WHERE e.client_ip=$1::inet AND e.status='active' LIMIT 2
+		WHERE e.client_ip=$1::inet AND e.status='active' AND network_live(e.last_activity_at) LIMIT 2
 	)
 	SELECT c.id,sub.id,sub.unlimited_bandwidth,GREATEST(sub.data_limit_bytes-sub.used_bytes,0),
 		LEAST(sub.expires_at,clock_timestamp()+interval '60 seconds')

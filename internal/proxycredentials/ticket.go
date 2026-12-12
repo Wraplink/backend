@@ -56,7 +56,15 @@ func (s Store) checkTicket(ctx context.Context, node string, tunnel uuid.UUID, t
 	var credential, subscription uuid.UUID
 	err := s.DB.QueryRow(ctx, `SELECT t.credential_id,t.subscription_id FROM proxy_tunnel_tickets t JOIN proxy_credentials c ON c.id=t.credential_id
 		WHERE (c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM ready_proxy_ip_nodes WHERE id=t.node_id))
-		AND NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=t.node_id AND n.proxy_disabled)
+		AND NOT EXISTS (
+            SELECT FROM network_sessions own
+            WHERE c.entitlement_id IS NULL AND own.agent_id=t.node_id
+              AND own.agent_session_id=t.tunnel_id::text
+              AND NOT network_live((SELECT max(peer.last_activity_at)
+                  FROM network_sessions peer
+                  WHERE peer.proxy_credential_id=c.id AND peer.subscription_id=t.subscription_id
+                    AND peer.client_ip=own.client_ip AND peer.state='online')))
+        AND NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=t.node_id AND n.proxy_disabled)
 		AND t.tunnel_id=$1 AND t.node_id=$2 AND t.secret_hash=$3 AND t.expires_at>clock_timestamp()`,
 		tunnel, node, hash[:]).Scan(&credential, &subscription)
 	if err != nil {

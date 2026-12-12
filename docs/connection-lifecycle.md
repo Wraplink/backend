@@ -1,0 +1,22 @@
+# Connection lifecycle investigation
+
+The old 30-minute eligibility filter in networkentitlement.Current, the exported entitlement snapshot, stale-IP reclamation and active_proxy_ip_authorizations can remove real authorization. Web renders the resulting connected flag. SNI revalidates existing sessions against the snapshot. DNS Control checks the source on each query. Proxy IP tickets recheck the view on renewal. This is distinct from session presence filtering by last_report_at, and observation history deletion cannot revoke access. No incident logs were supplied to attribute an individual disconnect.
+
+Legacy edge intervals refreshed an IP, but shared allowance settlement and authorized DNS events did not. Subscription-wide reports could refresh unrelated networks. Proxy reports stamped activity even with unchanged counters. A new approval challenge lasts ten minutes and is only used for activation.
+
+Independent failure paths remain. Proxy maintains short tickets, rotating secrets before expiration, and serializes reservations against renewal. An unavailable backend or identity mismatch ends renewal. The accounting window settles before replacing spent or expired reservations. Durable replay protects unsettled usage. SNI checks policy during forwarding. Full Route depends on a valid allocation generation, agent health and quota. Node readiness and policy refresh failures can independently remove service. Handshake and bounded write deadlines, HTTP body read limits, SOCKS UDP idle cleanup and upstream EOF affect individual transports. Account, subscription, mode, destination, quota and disconnect checks remain authoritative.
+
+## Rollout and rollback
+
+1. Back up PostgreSQL. Apply migration 130 first. It retires IPs already past the previous 30-minute threshold to prevent silently restoring access. It adds connection_lifecycle, network_live, the proxy activity index, diagnostics and positive-byte triggers. Schedule the index build for a low traffic period.
+2. Upgrade all Backend instances before DNS Control, Edge Agent, Edge Proxy and Web. Old Backend decoders may reject the new proxy field. Monitor DNS activity endpoint errors, renewal failures, pending settlements and snapshot age. Keep durable volumes. Do not mix backend versions longer than necessary.
+3. Network managers can change the default 120 minutes (1–525600) or disable idle expiry. Existing timestamps apply immediately. Expired IPs are reclaimed in batches of 500 every 30 seconds. Saved IPs and shared domain allocations remain. Node clocks, snapshot delivery, batching and renewal cadence affect observed termination time. No dashboard is required.
+4. To roll back, first revert clients and Web, then Backend, then run migration 130 down. This restores the 30-minute view and drops the lifecycle settings and diagnostics. Revoked grants remain revoked. Reconnect explicitly. Never delete activated accounting holds as part of idle cleanup.
+
+## Signals and limitations
+
+DNS Control coalesces authorized, non-blocked client requests every five seconds independently of query logging. A request can count even if upstream resolution subsequently fails. Loopback diagnostics that bypass authorization do not count. Behind NAT the public network is the unit of activity. DNS caches, encrypted DNS bypass and direct traffic outside WrapLink are invisible. Bounded in-memory observations may be lost on restart or extended outages.
+
+SNI and Proxy report cumulative bytes with the last successful write. The initial grace period begins at activation or tunnel establishment. Edge settlement for positive counters approximates activity at settlement, capped at reservation expiry. Replays never advance it twice. Legacy intervals use their end time. Unattributed subscription totals never refresh an IP. The existing unique active-IP-per-subscription constraint and saved network switching remain. Credential-only proxy tunnels share activity by credential, subscription and client address. Idle closes those tunnels on renewal without deleting reusable credentials.
+
+Inspect network_authorization_diagnostics for current eligibility and stored revocations. Tunnel events use fixed scope and reason fields without destination names. Successful targeted commands retain requested_by_owner in network_disconnect_commands. Node unavailability is a readiness condition. Session presence still ages independently by last report. Authorization validation fails closed. No offline renewal is introduced.
