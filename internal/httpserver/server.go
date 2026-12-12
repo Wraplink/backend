@@ -4,6 +4,7 @@ import (
 	"backend/internal/auth"
 	"backend/internal/dashboard"
 	"backend/internal/dnsdomains"
+	"backend/internal/contentprotection"
 	"backend/internal/dnsregistry"
 	"backend/internal/emailnotifications"
 	"backend/internal/networkaccess"
@@ -39,6 +40,7 @@ func NewRouter(
 	dashboardHandler *dashboard.Handler,
 	entitlementHandler *networkentitlement.Handler,
 	dnsRegistryHandler *dnsregistry.Handler,
+	content *contentprotection.Service,
 	routeInventoryHandler routeinventory.Handler,
 	dnsDomainsHandler *dnsdomains.Handler,
 	registerHandler *auth.RegisterHandler,
@@ -181,6 +183,8 @@ func NewRouter(
 			dnsRegistryHandler.List,
 		)
 		r.Get("/api/v1/internal/network/domains", dnsRegistryHandler.SnapshotPolicies)
+		r.Get("/api/v1/internal/network/content-protection", content.Node)
+		r.Post("/api/v1/internal/network/content-protection/ack", content.Ack)
 		r.Post("/api/v1/internal/network/agents/register", dnsRegistryHandler.RegisterAgent)
 		r.Post("/api/v1/internal/network/agents/heartbeat", dnsRegistryHandler.HeartbeatAgent)
 		r.Get("/api/v1/internal/network/agents/snapshot", dnsRegistryHandler.AgentSnapshot)
@@ -234,6 +238,11 @@ func NewRouter(
 		r.Group(func(r chi.Router) {
 			r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
 			r.Get("/domains", dnsRegistryHandler.AdminPolicies)
+			r.Get("/content-protection", content.Status)
+			r.Put("/content-protection/settings", content.Change("settings"))
+			r.Put("/content-protection/source", content.Change("source"))
+			r.Post("/content-protection/sync", content.Change("sync"))
+			r.Post("/content-protection/rollback", content.Change("rollback"))
 			r.Get("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
 			r.Put("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
 			r.Put("/domains", dnsRegistryHandler.PutPolicy)

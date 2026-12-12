@@ -153,3 +153,5 @@ Google sign-in sends new users to registration, where they must accept the agree
 ## Shared allocation authority (opt-in)
 
 Backend can persist and manage SNI and Full Route leases for multiple DNS controllers. Apply migration `000104_shared_allocations` and keep `WRAPLINK_SHARED_ALLOCATIONS_ENABLED=false` until coordinated staging validation. See [shared allocation operations](docs/shared-allocations.md).
+
+[Content protection Backend contract and rollout limits](docs/content-protection.md)

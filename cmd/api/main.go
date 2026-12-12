@@ -4,6 +4,7 @@ import (
 	"backend/internal/auth"
 	"backend/internal/bootstrap"
 	"backend/internal/config"
+	"backend/internal/contentprotection"
 	"backend/internal/dashboard"
 	"backend/internal/database"
 	"backend/internal/dnsdomains"
@@ -277,6 +278,13 @@ func main() {
 	)
 	dnsRegistryHandler.SetRouteDNSControl(cfg.Network.DNSControlURL, cfg.Network.DNSControlToken)
 	go dnsRegistryHandler.RunSharedAllocationWorker(ctx)
+	sources, err := contentprotection.ParseSources(os.Getenv("WRAPLINK_CONTENT_SOURCES"))
+	if err != nil {
+		logger.Error("invalid WRAPLINK_CONTENT_SOURCES")
+		os.Exit(1)
+	}
+	content := &contentprotection.Service{DB: db, Key: cfg.Network.ControlSyncKey, Sources: sources}
+	go content.Run(ctx)
 	routeInventoryHandler := routeinventory.Handler{DB: db, ControlKey: cfg.Network.ControlSyncKey, OfflineAfter: cfg.Network.ControlNodeOfflineAfter, DNSControlURL: cfg.Network.DNSControlURL, DNSControlToken: cfg.Network.DNSControlToken}
 	dnsDomainsHandler := &dnsdomains.Handler{Store: dnsdomains.Store{DB: db}, ControlKey: cfg.Network.ControlSyncKey}
 	loginHandler := auth.NewLoginHandler(loginService, cfg.App.Environment == "production")
@@ -382,6 +390,7 @@ func main() {
 		dashboardHandler,
 		entitlementHandler,
 		dnsRegistryHandler,
+		content,
 		routeInventoryHandler,
 		dnsDomainsHandler,
 		registerHandler,
