@@ -58,7 +58,7 @@ func TestLifecycle(t *testing.T) {
 	exec("CREATE SCHEMA " + schema)
 	defer db.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 	migration := func(direction string) {
-		b, e := os.ReadFile("../../migrations/000130_content_protection." + direction + ".sql")
+		b, e := os.ReadFile("../../migrations/000131_content_protection." + direction + ".sql")
 		if e != nil {
 			t.Fatal(e)
 		}

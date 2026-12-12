@@ -184,6 +184,7 @@ func NewRouter(
 		)
 		r.Get("/api/v1/internal/network/domains", dnsRegistryHandler.SnapshotPolicies)
 		r.Get("/api/v1/internal/network/content-protection", content.Node)
+		r.Post("/api/v1/internal/network/content-protection/ack", content.Ack)
 		r.Post("/api/v1/internal/network/agents/register", dnsRegistryHandler.RegisterAgent)
 		r.Post("/api/v1/internal/network/agents/heartbeat", dnsRegistryHandler.HeartbeatAgent)
 		r.Get("/api/v1/internal/network/agents/snapshot", dnsRegistryHandler.AgentSnapshot)

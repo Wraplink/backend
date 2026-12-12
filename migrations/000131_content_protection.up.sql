@@ -28,3 +28,14 @@ CREATE TABLE content_audit (
     details jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE content_node_status (
+    kind text NOT NULL CHECK (kind IN ('dns','proxy','agent')),
+    node_id text NOT NULL CHECK (length(node_id) BETWEEN 1 AND 128),
+    generation bigint NOT NULL,
+    digest text NOT NULL,
+    blocked bigint NOT NULL CHECK (blocked >= 0),
+    mapped bigint NOT NULL CHECK (mapped >= 0),
+    ready boolean NOT NULL,
+    seen_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (kind,node_id)
+);

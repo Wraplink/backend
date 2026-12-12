@@ -63,6 +63,7 @@ func (s *Service) Status(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
 	err := s.DB.QueryRow(r.Context(), `SELECT json_build_object('generation',generation,'settings',settings,'source',source,'interval_minutes',interval_minutes,
  'checked_at',checked_at,'next_check',next_check,'failure',failure,'active_id',active_id,'approved_sources',$1::text[],
+ 'nodes',coalesce((SELECT json_agg(json_build_object('kind',n.kind,'id',n.node_id,'generation',n.generation,'seen_at',n.seen_at,'blocked',n.blocked,'mapped',n.mapped,'ready',n.ready AND n.generation=content_protection.generation AND n.seen_at>now()-interval '2 minutes') ORDER BY n.kind,n.node_id) FROM content_node_status n),'[]'),
  'snapshots',coalesce((SELECT json_agg(x ORDER BY id DESC) FROM (SELECT id,source,sha256,domain_count,created_at FROM content_snapshots)x),'[]')) FROM content_protection`, ids).Scan(&raw)
 	if err != nil {
 		unavailable(w)
@@ -185,4 +186,32 @@ func (s *Service) Change(action string) http.HandlerFunc {
 			unavailable(w)
 		}
 	}
+}
+
+func (s *Service) Ack(w http.ResponseWriter, r *http.Request) {
+	if s.Key == "" || subtle.ConstantTimeCompare([]byte(s.Key), []byte(r.Header.Get("X-Network-Control-Key"))) != 1 {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	var a protection.Ack
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d.DisallowUnknownFields()
+	if d.Decode(&a) != nil || d.Decode(new(any)) != io.EOF || !a.Valid() {
+		http.Error(w, "invalid acknowledgment", 400)
+		return
+	}
+	tag, err := s.DB.Exec(r.Context(), `INSERT INTO content_node_status(kind,node_id,generation,digest,blocked,mapped,ready)
+ SELECT $1,$2,c.generation,coalesce(a.sha256,''),$5,$6,$7 FROM content_protection c LEFT JOIN content_snapshots a ON a.id=c.active_id
+ WHERE c.generation=$3 AND coalesce(a.sha256,'')=$4
+ ON CONFLICT(kind,node_id) DO UPDATE SET generation=excluded.generation,digest=excluded.digest,blocked=excluded.blocked,mapped=excluded.mapped,ready=excluded.ready,seen_at=now()
+ WHERE content_node_status.generation<=excluded.generation`, a.Kind, a.ID, a.Generation, a.Digest, a.Blocked, a.Mapped, a.Ready)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if tag.RowsAffected() != 1 {
+		http.Error(w, "stale generation", 409)
+		return
+	}
+	w.WriteHeader(204)
 }

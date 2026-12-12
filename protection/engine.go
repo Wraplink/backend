@@ -144,6 +144,7 @@ type Settings struct {
 	Modes   map[string]Mode `json:"modes"`
 }
 type rules struct {
+	options     Mode
 	adult       bool
 	allow, deny map[string]struct{}
 }
@@ -165,14 +166,13 @@ func Build(version int64, s Settings, index *Index) (*Snapshot, error) {
 		if mode != "gaming" && mode != "developer" && mode != "proxy" || len(m.Allow)+len(m.Deny) > 4096 || s.Enabled && m.Adult && (index == nil || len(index.names) == 0) {
 			return nil, ErrInvalid
 		}
-		if s.Enabled && (m.SafeSearch || m.YouTube || m.StrictDNS || m.StrictProxy || m.StrictNumeric || m.UnsupportedSearch) {
-			// Unsupported controls must never appear active on a category-only consumer.
-			return nil, ErrInvalid
-		}
-		r := rules{m.Adult, map[string]struct{}{}, map[string]struct{}{}}
+		options := m
+		options.Allow = nil
+		options.Deny = nil
+		r := rules{options, m.Adult, map[string]struct{}{}, map[string]struct{}{}}
 		for i, list := range [][]string{m.Allow, m.Deny} {
 			for _, raw := range list {
-				name, err := entry(raw)
+				name, err := entry(strings.TrimPrefix(raw, "*."))
 				if err != nil {
 					return nil, err
 				}
