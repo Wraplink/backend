@@ -2,9 +2,9 @@ package httpserver
 
 import (
 	"backend/internal/auth"
+	"backend/internal/contentprotection"
 	"backend/internal/dashboard"
 	"backend/internal/dnsdomains"
-	"backend/internal/contentprotection"
 	"backend/internal/dnsregistry"
 	"backend/internal/emailnotifications"
 	"backend/internal/networkaccess"
@@ -104,16 +104,8 @@ func NewRouter(
 		r.Post("/api/v1/internal/network/proxy/sessions/report", proxyHandler.ReportSession)
 		r.Post("/api/v1/internal/network/proxy/sessions/commands", proxyHandler.Commands)
 		r.Post("/api/v1/internal/network/proxy/sessions/ack", proxyHandler.Acknowledge)
-		edgeAllowance := proxycredentials.EdgeAllowanceHandler{Store: proxyHandler.Store}
-		r.Post("/api/v1/internal/network/sni-bandwidth/reserve", edgeAllowance.Routes("reserve"))
-		r.Post("/api/v1/internal/network/sni-bandwidth/activate", edgeAllowance.Routes("activate"))
-		r.Post("/api/v1/internal/network/sni-bandwidth/settle", edgeAllowance.Routes("settle"))
-		r.Post("/api/v1/internal/network/sni-bandwidth/reconciled", edgeAllowance.Routes("reconciled"))
-		r.Post("/api/v1/internal/network/route-bandwidth/reserve", edgeAllowance.RouteBandwidth("reserve"))
-		r.Post("/api/v1/internal/network/route-bandwidth/activate", edgeAllowance.RouteBandwidth("activate"))
-		r.Post("/api/v1/internal/network/route-bandwidth/settle", edgeAllowance.RouteBandwidth("settle"))
-		r.Post("/api/v1/internal/network/route-bandwidth/reconciled", edgeAllowance.RouteBandwidth("reconciled"))
 	}
+	ledger := registerEdgeAccounting(r, proxyHandler, agentHandler)
 
 	if alertHandler.Enabled() {
 		r.Post("/api/v1/internal/alerts", alertHandler.Ingest)
@@ -216,7 +208,9 @@ func NewRouter(
 			monitor.Get("/proxy/authorizations", proxyHandler.AdminIPAuthorizations)
 			manage.Put("/proxy/nodes/{nodeID}", proxyHandler.AdminUpdateNode)
 			manage.Delete("/proxy/authorizations/{authorizationID}", proxyHandler.AdminRevokeIP)
-			manage.Post("/usage/reconcile", proxyHandler.ReconcileUsage)
+		}
+		if ledger != nil {
+			manage.Post("/usage/reconcile", ledger.ReconcileUsage)
 		}
 
 		monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
@@ -398,4 +392,25 @@ func NewRouter(
 	})
 
 	return r
+}
+
+// Edge agents authenticate with session credentials independently of Proxy.
+// Keep existing Proxy deployments working during a rolling upgrade.
+func registerEdgeAccounting(r chi.Router, ledger *proxycredentials.Handler, agent *networksessions.AgentHandler) *proxycredentials.Handler {
+	if ledger == nil {
+		if agent == nil || agent.Repository == nil {
+			return nil
+		}
+		ledger = &proxycredentials.Handler{Store: proxycredentials.Store{DB: agent.Repository.DB}}
+	}
+	edgeAllowance := proxycredentials.EdgeAllowanceHandler{Store: ledger.Store}
+	r.Post("/api/v1/internal/network/sni-bandwidth/reserve", edgeAllowance.Routes("reserve"))
+	r.Post("/api/v1/internal/network/sni-bandwidth/activate", edgeAllowance.Routes("activate"))
+	r.Post("/api/v1/internal/network/sni-bandwidth/settle", edgeAllowance.Routes("settle"))
+	r.Post("/api/v1/internal/network/sni-bandwidth/reconciled", edgeAllowance.Routes("reconciled"))
+	r.Post("/api/v1/internal/network/route-bandwidth/reserve", edgeAllowance.RouteBandwidth("reserve"))
+	r.Post("/api/v1/internal/network/route-bandwidth/activate", edgeAllowance.RouteBandwidth("activate"))
+	r.Post("/api/v1/internal/network/route-bandwidth/settle", edgeAllowance.RouteBandwidth("settle"))
+	r.Post("/api/v1/internal/network/route-bandwidth/reconciled", edgeAllowance.RouteBandwidth("reconciled"))
+	return ledger
 }
