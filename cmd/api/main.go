@@ -376,7 +376,7 @@ func main() {
 			advertised[node.ID] = true
 			endpoints = append(endpoints, proxycredentials.NodeEndpoint{ID: node.ID, Host: node.Host, SOCKSPort: node.SOCKSPort, HTTPSPort: node.HTTPSPort, HTTPPort: node.HTTPPort, PublicIPv4: node.PublicIPv4})
 		}
-		proxyHandler = &proxycredentials.Handler{Store: proxycredentials.Store{DB: db}, NodeTokens: tokens, Endpoints: endpoints}
+		proxyHandler = &proxycredentials.Handler{OfflineAfter: cfg.Network.ControlNodeOfflineAfter, Store: proxycredentials.Store{DB: db}, NodeTokens: tokens, Endpoints: endpoints}
 	}
 	router := httpserver.NewRouter(
 		plansHandler,

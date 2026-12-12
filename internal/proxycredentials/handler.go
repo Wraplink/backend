@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 type Handler struct {
-	Store      Store
-	NodeTokens map[string]string
-	Endpoints  []NodeEndpoint
+	OfflineAfter time.Duration
+	Store        Store
+	NodeTokens   map[string]string
+	Endpoints    []NodeEndpoint
 }
 
 func respond(w http.ResponseWriter, status int, v any) {

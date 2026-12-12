@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"backend/internal/requestcontext"
 )
@@ -62,10 +63,14 @@ func (h *Handler) listNodes(w http.ResponseWriter, r *http.Request, admin bool) 
 }
 
 func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admin bool) error {
-	rows, err := h.Store.DB.Query(ctx, `SELECT n.id,n.region,n.status='online' AND n.last_seen_at >= now()-interval '45 seconds',
+	ttl := 45 * time.Second
+	if admin && h.OfflineAfter > 0 {
+		ttl = h.OfflineAfter
+	}
+	rows, err := h.Store.DB.Query(ctx, `SELECT n.id,n.region,n.status='online' AND n.last_seen_at > now()-($1::double precision * interval '1 second'),
 		n.proxy_disabled,n.proxy_capacity,n.proxy_http_port,n.proxy_socks5_port,n.proxy_socks5_udp,e.host,host(e.public_ipv4),e.http_port,e.https_port,e.socks_port
 		FROM network_agent_health n LEFT JOIN proxy_node_endpoints e ON e.node_id=n.id
-		WHERE n.proxy_capacity IS NOT NULL AND n.proxy_capacity>0 ORDER BY n.id`)
+		WHERE n.proxy_capacity IS NOT NULL AND n.proxy_capacity>0 ORDER BY n.id`, ttl.Seconds())
 	if err != nil {
 		return err
 	}

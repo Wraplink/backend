@@ -109,6 +109,7 @@ func (h *Handler) HeartbeatAgent(w http.ResponseWriter, r *http.Request) {
 // AgentSnapshot provides deterministic keyset pages. Revision changes force
 // consumers to discard partial results and retry from the first page.
 func (h *Handler) AgentSnapshot(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if !h.agentAuthorized(w, r) {
 		return
 	}
@@ -117,13 +118,23 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, "invalid cursor")
 		return
 	}
-	var revision int64
-	err := h.db.QueryRow(r.Context(), `SELECT last_value FROM network_agent_health_revision_seq`).Scan(&revision)
+	tx, err := h.db.Begin(r.Context())
 	if err != nil {
 		writeJSONError(w, 500, "snapshot unavailable")
 		return
 	}
-	rows, err := h.db.Query(r.Context(), `SELECT id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,diagnostics
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock_shared(722312)"); err != nil {
+		writeJSONError(w, 500, "snapshot unavailable")
+		return
+	}
+	var revision int64
+	err = tx.QueryRow(r.Context(), `SELECT last_value FROM network_agent_health_revision_seq`).Scan(&revision)
+	if err != nil {
+		writeJSONError(w, 500, "snapshot unavailable")
+		return
+	}
+	rows, err := tx.Query(r.Context(), `SELECT id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,diagnostics
  FROM network_agent_health WHERE id>$1 AND proxy_capacity IS NULL ORDER BY id LIMIT 501`, cursor)
 	if err != nil {
 		writeJSONError(w, 500, "snapshot unavailable")
@@ -154,7 +165,7 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter, r *http.Request) {
 			next = agents[499].ID
 			break
 		}
-		if h.offlineAfter > 0 && time.Since(a.LastSeenAt) > h.offlineAfter {
+		if !agentOnline(a.Status, a.LastSeenAt, h.offlineAfter) {
 			a.Status = "offline"
 		}
 		agents = append(agents, a)
@@ -166,8 +177,12 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	// Recheck revision after reading to avoid returning a mixed page.
 	var current int64
-	if err := h.db.QueryRow(r.Context(), `SELECT last_value FROM network_agent_health_revision_seq`).Scan(&current); err != nil || current != revision {
+	if err = tx.QueryRow(r.Context(), `SELECT last_value FROM network_agent_health_revision_seq`).Scan(&current); err != nil || current != revision {
 		writeJSONError(w, http.StatusConflict, "agent inventory changed; retry")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeJSONError(w, 500, "snapshot unavailable")
 		return
 	}
 	response := map[string]any{"revision": revision, "agents": agents}
