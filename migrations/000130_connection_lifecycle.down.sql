@@ -1,3 +1,4 @@
+DROP FUNCTION expire_idle_networks(timestamptz);
 DROP INDEX network_sessions_proxy_activity;
 DROP VIEW network_authorization_diagnostics;
 CREATE OR REPLACE VIEW active_proxy_ip_authorizations AS

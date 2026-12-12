@@ -50,7 +50,7 @@ BEGIN
     SET last_activity_at=least(NEW.last_activity_at,statement_timestamp())
     WHERE e.user_id=NEW.user_id AND e.subscription_id=NEW.subscription_id
       AND e.client_ip=NEW.client_ip AND e.status='active'
-      AND e.activated_at<=NEW.connected_at
+      AND (NEW.mode='proxy' OR e.activated_at<=NEW.connected_at)
       AND (NEW.mode<>'proxy' OR EXISTS (SELECT FROM proxy_credentials c
           WHERE c.id=NEW.proxy_credential_id AND c.entitlement_id=e.id))
       AND e.last_activity_at < least(NEW.last_activity_at,statement_timestamp())
@@ -79,4 +79,27 @@ LEFT JOIN user_connection_modes m ON m.user_id=e.user_id
 CROSS JOIN connection_lifecycle l;
 CREATE INDEX network_sessions_proxy_activity ON network_sessions
     (proxy_credential_id,subscription_id,client_ip,last_activity_at DESC)
-    WHERE state='online' AND proxy_credential_id IS NOT NULL;
+    WHERE proxy_credential_id IS NOT NULL;
+
+-- Do not remove domain allocations or settle in-flight usage on behalf of
+-- an agent. The final proxy report can still close an already-ended session.
+CREATE FUNCTION expire_idle_networks(at_time timestamptz DEFAULT statement_timestamp())
+RETURNS bigint LANGUAGE sql AS $$
+    WITH expired AS (
+        SELECT id FROM network_entitlements
+        WHERE status='active' AND NOT network_live(last_activity_at,at_time)
+        ORDER BY last_activity_at LIMIT 500 FOR UPDATE SKIP LOCKED
+    ), ended AS (
+        UPDATE network_entitlements e SET status='revoked', revoked_at=at_time,
+            updated_at=at_time, disconnect_reason='IDLE_TIMEOUT'
+        FROM expired WHERE e.id=expired.id
+        RETURNING e.id,e.user_id,e.subscription_id,e.client_ip,e.activated_at
+    ), closed AS (
+        UPDATE network_sessions s SET state='disconnected', disconnected_at=greatest(at_time,s.connected_at)
+        FROM ended e WHERE s.state='online' AND s.user_id=e.user_id AND s.subscription_id=e.subscription_id
+          AND s.client_ip=e.client_ip AND (s.mode='proxy' OR s.connected_at>=e.activated_at)
+          AND (s.mode<>'proxy' OR EXISTS (SELECT FROM proxy_credentials c
+               WHERE c.id=s.proxy_credential_id AND c.entitlement_id=e.id))
+    )
+    SELECT count(*) FROM ended
+$$;

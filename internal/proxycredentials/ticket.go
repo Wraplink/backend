@@ -63,7 +63,7 @@ func (s Store) checkTicket(ctx context.Context, node string, tunnel uuid.UUID, t
               AND NOT network_live((SELECT max(peer.last_activity_at)
                   FROM network_sessions peer
                   WHERE peer.proxy_credential_id=c.id AND peer.subscription_id=t.subscription_id
-                    AND peer.client_ip=own.client_ip AND peer.state='online')))
+                    AND peer.client_ip=own.client_ip AND (peer.state='online' OR peer.last_activity_at>=own.connected_at))))
         AND NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=t.node_id AND n.proxy_disabled)
 		AND t.tunnel_id=$1 AND t.node_id=$2 AND t.secret_hash=$3 AND t.expires_at>clock_timestamp()`,
 		tunnel, node, hash[:]).Scan(&credential, &subscription)
