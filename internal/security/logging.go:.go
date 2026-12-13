@@ -51,3 +51,7 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// Unwrap lets http.ResponseController reach the transport's Flush method
+// while status and body writes still pass through the request logger.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

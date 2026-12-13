@@ -63,6 +63,22 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+	holdPolicy, err := proxycredentials.LoadHoldPolicy()
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	for _, key := range []string{"WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA", "WRAPLINK_SHARED_ALLOCATIONS_ENABLED", "WRAPLINK_NETWORK_SESSIONS_ENABLED"} {
+		if v, ok := os.LookupEnv(key); ok && v != "true" && v != "false" {
+			logger.Error("expected true or false", "setting", key)
+			os.Exit(1)
+		}
+	}
+	if os.Getenv("WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA") == "true" && (os.Getenv("WRAPLINK_SHARED_ALLOCATIONS_ENABLED") != "true" || os.Getenv("WRAPLINK_NETWORK_SESSIONS_ENABLED") != "true" || len(strings.TrimSpace(cfg.Network.ControlSyncKey)) < 32) {
+		logger.Error("strict edge quota requires shared allocations, network sessions and a 32+ character network control key")
+		os.Exit(1)
+	}
+	go (proxycredentials.Store{DB: db}).WatchHolds(ctx, holdPolicy)
 	go slackreport.Run(ctx, db, logger)
 
 	if err := bootstrap.EnsureDefaultAdmin(ctx, db, logger); err != nil {
