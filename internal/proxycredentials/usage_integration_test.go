@@ -2,6 +2,7 @@ package proxycredentials
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -324,6 +325,24 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 	}
 	if reports != 2 || upload != 1124 || download != 1049 {
 		t.Fatalf("unexpected shared usage ledger: %d reports, %d uploaded, %d downloaded", reports, upload, download)
+	}
+	admin := httptest.NewRecorder()
+	(&Handler{Store: store}).AdminNodes(admin, httptest.NewRequest("GET", "/proxy/nodes", nil).WithContext(ctx))
+	var nodes []nodeStatus
+	if err := json.Unmarshal(admin.Body.Bytes(), &nodes); err != nil || admin.Code != 200 {
+		t.Fatalf("admin nodes returned %d: %s (%v)", admin.Code, admin.Body, err)
+	}
+	found := false
+	for _, stats := range nodes {
+		if stats.ID == node {
+			found = true
+			if stats.Sessions != 0 || stats.UploadBytes != upload || stats.DownBytes != download {
+				t.Fatalf("unexpected settled admin totals: %+v", stats)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("accounted node missing from admin statistics")
 	}
 	if _, err := db.Exec(ctx, "UPDATE user_subscriptions SET expires_at=now()-interval '1 second' WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)
