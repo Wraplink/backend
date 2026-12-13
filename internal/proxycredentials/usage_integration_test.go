@@ -3,7 +3,9 @@ package proxycredentials
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -213,6 +215,18 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		t.Fatal("live reservation could be reconciled")
 	}
 	expire(recovered.ID)
+	if err := store.checkHolds(ctx, HoldPolicy{Age: time.Hour, Count: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var alerted bool
+	if err := db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM slack_outbox WHERE event_key LIKE 'bandwidth.holds:%')").Scan(&alerted); err != nil || !alerted {
+		t.Fatal("missing hold alert", err)
+	}
+	rec := httptest.NewRecorder()
+	(&Handler{Store: store}).Holds(rec, httptest.NewRequest("GET", "/usage/holds", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), recovered.ID.String()) {
+		t.Fatal("hold absent from inspection", rec.Code)
+	}
 	if _, err := store.reserve(ctx, node, credential.ID, 1, uuid.New(), true, uuid.Nil, uuid.Nil, ""); err == nil {
 		t.Fatal("expired activated allowance was reused before reconciliation")
 	}

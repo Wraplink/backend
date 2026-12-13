@@ -210,6 +210,7 @@ func NewRouter(
 			manage.Delete("/proxy/authorizations/{authorizationID}", proxyHandler.AdminRevokeIP)
 		}
 		if ledger != nil {
+			monitor.Get("/usage/holds", ledger.Holds)
 			manage.Post("/usage/reconcile", ledger.ReconcileUsage)
 		}
 
