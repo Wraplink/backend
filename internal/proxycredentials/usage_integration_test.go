@@ -69,6 +69,7 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A password grant must work before any IP entitlement exists.
 	verifiedGrant, err := store.Validate(ctx, credential.ID.String(), credential.Password)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +82,10 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 	if _, err := db.Exec(ctx, `INSERT INTO network_entitlements(user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
 		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
 		t.Fatal(err)
+	}
+	// An active IP entitlement must never rescue a wrong password.
+	if grant, err := store.Validate(ctx, credential.ID.String(), "!"+credential.Password[1:]); err == nil || grant.Allowed {
+		t.Fatal("invalid credentials accepted with active IP entitlement")
 	}
 	routeAgent := "route-" + uuid.NewString()
 	allocation := uuid.New()
