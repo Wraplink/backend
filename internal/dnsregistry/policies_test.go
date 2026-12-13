@@ -17,3 +17,11 @@ func TestDomainPolicyValidation(t *testing.T) {
  }
  for _,tc:=range tests{t.Run(tc.name,func(t *testing.T){if got:=validPolicy(tc.policy);got!=tc.valid{t.Fatalf("validPolicy=%v want %v",got,tc.valid)}})}
 }
+
+func TestProtocolFilter(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "tcp": true, "udp": true, "tcp_udp": true, "both": false, "tcp,udp": false} {
+		if validProtocolFilter(value) != want {
+			t.Errorf("unexpected protocol validation for %q", value)
+		}
+	}
+}
