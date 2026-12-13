@@ -115,7 +115,7 @@ or shared network-control token.
 
    ```bash
    umask 077
-   openssl rand -hex 32 > ./agent-session-token
+   openssl rand -hex 32 | tr -d '\n' > ./agent-session-token
    sha256sum ./agent-session-token
    ```
 
