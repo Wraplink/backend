@@ -59,7 +59,7 @@ func validPolicy(p DomainPolicy) bool {
  return false
 }
 // Match configured scopes. The empty array represents rules for all connection modes.
-const policyConnectionModeFilter = `(
+const policyConnectionModeFilter = `($4='' OR (p.mode='route' AND p.route->>'protocol'=$4)) AND (
  $3='' OR
  ($3='all' AND cardinality(p.connection_modes)=0) OR
  ($3 IN ('gaming','developer','proxy') AND $3=ANY(p.connection_modes))
@@ -70,6 +70,11 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
  query:=strings.TrimSpace(r.URL.Query().Get("search"))
  modeFilter:=strings.TrimSpace(r.URL.Query().Get("mode"))
  connectionModeFilter := strings.TrimSpace(r.URL.Query().Get("connectionMode"))
+ protocol:=""
+ if paginate {
+  protocol=strings.TrimSpace(r.URL.Query().Get("protocol"))
+  if !validProtocolFilter(protocol) {writeJSONError(w,http.StatusBadRequest,"invalid protocol filter");return}
+ }
  if !paginate {query="";modeFilter="";connectionModeFilter=""}
  if connectionModeFilter != "" && connectionModeFilter != "all" && !networkentitlement.ConnectionMode(connectionModeFilter).Valid() {
   writeJSONError(w,http.StatusBadRequest,"invalid connection mode filter")
@@ -92,13 +97,13 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
  offset:=(int64(page)-1)*int64(pageSize)
  if offset<0 {writeJSONError(w,400,"invalid page");return}
  var total int64
- if err:=h.db.QueryRow(r.Context(),`SELECT count(*) FROM network_domain_policies p WHERE ($1='' OR p.domain ILIKE '%' || $1 || '%') AND ($2='' OR p.mode=$2) AND `+policyConnectionModeFilter,query,modeFilter,connectionModeFilter).Scan(&total);err!=nil {writeJSONError(w,500,"cannot count domain policies");return}
+ if err:=h.db.QueryRow(r.Context(),`SELECT count(*) FROM network_domain_policies p WHERE ($1='' OR p.domain ILIKE '%' || $1 || '%') AND ($2='' OR p.mode=$2) AND `+policyConnectionModeFilter,query,modeFilter,connectionModeFilter,protocol).Scan(&total);err!=nil {writeJSONError(w,500,"cannot count domain policies");return}
  rows,err:=h.db.Query(r.Context(),`SELECT p.domain,p.mode,COALESCE(host(p.specific_ip),''),p.route,p.connection_modes,
  COALESCE(i.agent_id,''),COALESCE(host(i.public_ip),''),COALESCE(a.state,''),COALESCE(a.generation,0),COALESCE(host(a.destination_ip),''),COALESCE(a.protocol,''),COALESCE(a.destination_port_start,0),COALESCE(a.destination_port_end,0)
  FROM network_domain_policies p
  LEFT JOIN network_route_assignments a ON a.domain=p.domain
  LEFT JOIN network_route_agent_ips i ON i.id=a.agent_ip_id
- WHERE ($1='' OR p.domain ILIKE '%' || $1 || '%') AND ($2='' OR p.mode=$2) AND `+policyConnectionModeFilter+` ORDER BY p.domain LIMIT $4 OFFSET $5`,query,modeFilter,connectionModeFilter,pageSize,offset)
+ WHERE ($1='' OR p.domain ILIKE '%' || $1 || '%') AND ($2='' OR p.mode=$2) AND `+policyConnectionModeFilter+` ORDER BY p.domain LIMIT $5 OFFSET $6`,query,modeFilter,connectionModeFilter,protocol,pageSize,offset)
  if err!=nil {writeJSONError(w,500,"cannot list domain policies");return}
  defer rows.Close()
  policies:=make([]DomainPolicy,0)
@@ -188,4 +193,8 @@ func (h *Handler) DeletePolicy(w http.ResponseWriter,r *http.Request){
  if tag.RowsAffected()==0 {writeJSONError(w,404,"domain policy not found");return}
  if err=routeinventory.Reconcile(r.Context(),h.db,90*time.Second,h.dnsControlURL,h.dnsControlToken);err!=nil {writeJSONError(w,503,"domain removed but route reconciliation failed");return}
  w.WriteHeader(http.StatusNoContent)
+}
+
+func validProtocolFilter(value string) bool {
+	return value == "" || value == "tcp" || value == "udp" || value == "tcp_udp"
 }
