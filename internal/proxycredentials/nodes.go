@@ -116,10 +116,20 @@ func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admi
 	if !admin {
 		return nil
 	}
-	usage, err := h.Store.DB.Query(ctx, `SELECT agent_id,
-		count(*) FILTER (WHERE state='online' AND last_report_at>=now()-interval '45 seconds'),
-		COALESCE(sum(upload_bytes),0)::bigint,COALESCE(sum(download_bytes),0)::bigint
-		FROM network_sessions WHERE mode='proxy' GROUP BY agent_id`)
+	// Session reports describe presence and can be stale or missing after a
+	// restart. Use the same settled counters that charge the subscription.
+	usage, err := h.Store.DB.Query(ctx, `WITH active AS (
+		SELECT agent_id, count(*) AS sessions FROM network_sessions
+		WHERE mode='proxy' AND state='online' AND last_report_at>=now()-interval '45 seconds'
+		GROUP BY agent_id
+	), settled AS (
+		SELECT r.node_id, sum(r.upload_bytes)::bigint AS uploaded, sum(r.download_bytes)::bigint AS downloaded
+		FROM proxy_usage_reservations r
+		WHERE r.settled_at IS NOT NULL AND r.node_id NOT LIKE 'sni:%' AND r.node_id NOT LIKE 'route:%'
+		GROUP BY r.node_id
+	)
+	SELECT coalesce(a.agent_id, s.node_id), coalesce(a.sessions, 0), coalesce(s.uploaded, 0), coalesce(s.downloaded, 0)
+	FROM active a FULL OUTER JOIN settled s ON a.agent_id=s.node_id`)
 	if err != nil {
 		return err
 	}
