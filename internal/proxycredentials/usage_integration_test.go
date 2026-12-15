@@ -68,6 +68,7 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		RETURNING id`, user, plan, code).Scan(&subscription); err != nil {
 		t.Fatal(err)
 	}
+	testCustomCredentials(t, ctx, store, user)
 	credential, err := store.Rotate(ctx, user)
 	if err != nil {
 		t.Fatal(err)

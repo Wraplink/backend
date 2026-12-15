@@ -93,6 +93,7 @@ func NewRouter(
 		userLimiter := security.NewRateLimiter(10, time.Minute)
 		r.With(limiter.Middleware(func(*http.Request) string { return "proxy-auth" })).Post("/api/v1/internal/network/proxy/authenticate", proxyHandler.Authenticate)
 		r.With(requireAuthMiddleware, userLimiter.Middleware(func(*http.Request) string { return "proxy-credentials" })).Post("/api/v1/me/proxy/credentials", proxyHandler.Rotate)
+		r.With(requireAuthMiddleware, userLimiter.Middleware(func(*http.Request) string { return "proxy-credentials" })).Put("/api/v1/me/proxy/credentials", proxyHandler.SaveCustom)
 		r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials", proxyHandler.Revoke)
 		r.With(requireAuthMiddleware).Get("/api/v1/me/proxy/nodes", proxyHandler.Nodes)
 		r.Post("/api/v1/internal/network/proxy/renew", proxyHandler.Renew)
