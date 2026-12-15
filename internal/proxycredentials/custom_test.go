@@ -41,13 +41,30 @@ func testCustomCredentials(t *testing.T, ctx context.Context, store Store, user 
 		}
 	}
 	save(user, name, 200)
-	grant, err := store.Validate(ctx, strings.ToUpper(name), secret)
-	if err != nil || !grant.Allowed || grant.UserID != user {
-		t.Fatalf("custom credential rejected before IP authorization: %v", err)
+	// Exercise the same node request used by HTTPS CONNECT, before any IP grant.
+	const node = "custom-test"
+	token := uuid.NewString()
+	h.NodeTokens = map[string]string{node: token}
+	authenticate := func(password string, want int) Grant {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{
+			"node_id": node, "username": strings.ToUpper(name), "password": password,
+		})
+		req := httptest.NewRequest("POST", "/api/v1/internal/network/proxy/authenticate", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.Authenticate(rec, req.WithContext(ctx))
+		var grant Grant
+		if rec.Code != want || json.Unmarshal(rec.Body.Bytes(), &grant) != nil {
+			t.Fatalf("node authentication returned %d, want %d", rec.Code, want)
+		}
+		return grant
 	}
-	if _, err := store.Validate(ctx, name, secret+"!"); err == nil {
-		t.Fatal("accepted wrong secret")
+	grant := authenticate(secret, 200)
+	if !grant.Allowed || grant.UserID != user || grant.Ticket == "" || grant.TunnelID == uuid.Nil {
+		t.Fatal("missing custom password tunnel grant")
 	}
+	authenticate(secret+"!", 401)
 	other := uuid.New()
 	if _, err := store.DB.Exec(ctx, "INSERT INTO users(id,email,full_name,account_status,email_verified) VALUES($1,$2,'test','active',true)", other, other.String()+"@example.invalid"); err != nil {
 		t.Fatal(err)
@@ -65,7 +82,8 @@ func testCustomCredentials(t *testing.T, ctx context.Context, store Store, user 
 	if _, err := store.Rotate(ctx, user); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Validate(ctx, name, secret); err == nil {
-		t.Fatal("custom secret remained active after rotation")
+	authenticate(secret, 401)
+	if _, err := store.ValidateTicket(ctx, grant.CredentialID); err == nil {
+		t.Fatal("rotated custom credential still authorized renewal")
 	}
 }
