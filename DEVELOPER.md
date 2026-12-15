@@ -38,3 +38,5 @@ TEST_DATABASE_URL="$DATABASE_URL" go test ./internal/dnsregistry -run '^TestShar
 ```
 
 Never point these tests at production. The dedicated GitHub Actions workflow provisions a fresh database and applies migrations. See [shared allocation operations](docs/shared-allocations.md).
+
+GET /api/v1/admin/network/domains accepts an optional protocol query parameter. tcp, udp and tcp_udp match the exact configured Full Route protocol before counting and pagination. Empty or omitted includes every policy. Other values return HTTP 400. Snapshot requests ignore this filter.
