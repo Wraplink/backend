@@ -28,6 +28,10 @@ type Grant struct {
 }
 
 func (s Store) Rotate(ctx context.Context, user uuid.UUID) (Credential, error) {
+	return s.rotate(ctx, user, "", "")
+}
+
+func (s Store) rotate(ctx context.Context, user uuid.UUID, username, encoded string) (Credential, error) {
 	var c Credential
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -57,6 +61,14 @@ func (s Store) Rotate(ctx context.Context, user uuid.UUID) (Credential, error) {
 	if _, err := tx.Exec(ctx, "INSERT INTO proxy_credentials(id,user_id,secret_hash) VALUES($1,$2,$3)", id, user, hash[:]); err != nil {
 		return c, err
 	}
+	if username != "" {
+		// Keep the internal UUID for tickets and accounting. Never issue the
+		// random secret used to populate the legacy non-null hash column.
+		password = ""
+		if _, err := tx.Exec(ctx, "UPDATE proxy_credentials SET custom_username=$2,custom_password_hash=$3 WHERE id=$1", id, username, encoded); err != nil {
+			return c, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return c, err
 	}
@@ -80,7 +92,10 @@ func (s Store) Revoke(ctx context.Context, user uuid.UUID) error {
 func (s Store) Validate(ctx context.Context, username, password string) (Grant, error) {
 	var g Grant
 	id, err := uuid.Parse(username)
-	if err != nil || len(password) != 43 {
+	if err != nil {
+		return s.validateCustom(ctx, username, password)
+	}
+	if len(password) != 43 {
 		return g, errors.New("invalid credentials")
 	}
 	hash := sha256.Sum256([]byte(password))
