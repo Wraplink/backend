@@ -12,6 +12,7 @@ import (
 	"backend/internal/email"
 	"backend/internal/emailnotifications"
 	"backend/internal/httpserver"
+	"backend/internal/mailcenter"
 	"backend/internal/networkaccess"
 	"backend/internal/networkentitlement"
 	"backend/internal/networksessions"
@@ -431,6 +432,7 @@ func main() {
 		logger,
 		proxyHandler,
 		emailAdmin,
+		mailcenter.New(db),
 		onlineHandler,
 		&networksessions.AgentHandler{Repository: onlineRepository},
 	)

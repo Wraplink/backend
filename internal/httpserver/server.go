@@ -7,6 +7,7 @@ import (
 	"backend/internal/dnsdomains"
 	"backend/internal/dnsregistry"
 	"backend/internal/emailnotifications"
+	"backend/internal/mailcenter"
 	"backend/internal/networkaccess"
 	"backend/internal/networkentitlement"
 	"backend/internal/networksessions"
@@ -66,11 +67,14 @@ func NewRouter(
 	extras ...any,
 ) http.Handler {
 	var proxyHandler *proxycredentials.Handler
+	var center *mailcenter.Handler
 	var emailAdmin *emailnotifications.AdminHandler
 	var onlineHandler *networksessions.AdminHandler
 	var agentHandler *networksessions.AgentHandler
 	for _, extra := range extras {
 		switch h := extra.(type) {
+		case *mailcenter.Handler:
+			center = h
 		case *proxycredentials.Handler:
 			proxyHandler = h
 		case *emailnotifications.AdminHandler:
@@ -121,6 +125,12 @@ func NewRouter(
 	r.Get("/api/v1/payment-cards", paymentsHandler.ListPaymentCards)
 	r.Get("/api/v1/payment-methods", paymentsHandler.ListPaymentMethods)
 	r.Get("/api/v1/plans", plansHandler.List)
+	if center != nil {
+		r.Route("/api/v1/admin/mail", func(r chi.Router) {
+			r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware("mail_center"))
+			center.Routes(r, paymentsHandler.SectionMiddleware("mail_manage"), paymentsHandler.SectionMiddleware("mail_delete"))
+		})
+	}
 	r.Get("/api/v1/plans/{code}", plansHandler.Get)
 	if emailAdmin != nil {
 		r.Route("/api/v1/admin/email-notifications", func(r chi.Router) {
