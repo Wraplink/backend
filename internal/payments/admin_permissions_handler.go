@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"net/http"
 	"slices"
+ "os"
 )
 
 func (h *Handler) requireAccessAdmin(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -47,7 +48,7 @@ const (
 var sectionPermissions = []string{
 	PermissionUsers, PermissionOrders, PermissionPaymentMethods, PermissionPlans,
 	PermissionStarterPlans, PermissionSupport, PermissionContactMessages,
-	PermissionNetworkMonitor, PermissionNetworkManage, PermissionDomainPolicies, PermissionAuthentication, PermissionEmailNotifications,
+	PermissionNetworkMonitor, PermissionNetworkManage, PermissionDomainPolicies, PermissionAuthentication, PermissionEmailNotifications, "mail_center", "mail_manage", "mail_delete",
 }
 
 // AdminCapabilities reports only the authenticated caller's effective permissions.
@@ -79,7 +80,8 @@ func (h *Handler) AdminCapabilities(w http.ResponseWriter, r *http.Request) {
 	if discount {
 		sections = append(sections, "discount_admin")
 	}
-	writeJSON(w, 200, map[string]any{"permissions": sections})
+	if os.Getenv("MAIL_CENTER_ENABLED")!="true" { sections=slices.DeleteFunc(sections,func(p string)bool{return p=="mail_center"||p=="mail_manage"||p=="mail_delete"}) }
+ writeJSON(w, 200, map[string]any{"permissions": sections})
 }
 
 func (h *Handler) requireSection(w http.ResponseWriter, r *http.Request, permissions ...string) bool {
