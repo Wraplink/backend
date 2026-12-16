@@ -44,10 +44,10 @@ type Request struct {
 }
 type Message struct {
 	Ref
-	Address, From, To, Cc, Subject, Body, HTML, MessageID, Thread string
-	Date                                                          time.Time
-	Seen, Starred, Important                                      bool
-	Files                                                         []File
+	Address, From, To, Cc, Bcc, Subject, Body, HTML, MessageID, Thread string
+	Date                                                               time.Time
+	Seen, Starred, Important                                           bool
+	Files                                                              []File
 }
 type login struct{ id, address, name, signature, pw string }
 
@@ -242,6 +242,9 @@ func summary(l login, r Ref, m *imap.Message) Message {
 	r.UID = m.Uid
 	v := m.Envelope
 	x := Message{Ref: r, Address: l.address, From: addresses(v.From), To: addresses(v.To), Cc: addresses(v.Cc), Subject: v.Subject, Date: m.InternalDate, Thread: v.InReplyTo, MessageID: v.MessageId}
+	if r.Folder == "Drafts" {
+		x.Bcc = addresses(v.Bcc)
+	}
 	if x.Thread == "" {
 		x.Thread = x.MessageID
 	}

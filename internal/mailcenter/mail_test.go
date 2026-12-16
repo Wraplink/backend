@@ -1,6 +1,7 @@
 package mailcenter
 
 import (
+	"backend/internal/email"
 	"backend/internal/requestcontext"
 	"bytes"
 	"context"
@@ -139,6 +140,37 @@ func TestLocalDelivery(t *testing.T) {
 		t.Fatal(e)
 	}
 	call(h.operation("send"), q, nil, 403)
+
+	// Revocation and retirement must have no bearing on the legacy SMTP client.
+	if _, e = db.Exec(ctx, "UPDATE mail_accounts SET enabled=false,deleted_at=now() WHERE id=$1", ids[1]); e != nil {
+		t.Fatal(e)
+	}
+	relay, err := email.NewSMTPSender(email.SMTPConfig{Host: "mail", Port: 25, From: "no-reply@example.test", FrontendURL: "https://example.test", AllowPlaintextInternal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := prefix + "@example.test"
+	if err = relay.SendVerificationEmail(ctx, email.VerificationEmail{To: dest, Token: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = relay.SendPasswordResetEmail(ctx, email.PasswordResetEmail{To: dest, Token: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, subject := range []string{"Subscription expiration", "Bandwidth usage", "Administrative notification"} {
+		if err = relay.SendNotification(ctx, dest, subject, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 10 {
+		call(h.operation("messages"), Request{Ref: Ref{Account: ids[0], Folder: "INBOX"}}, &list, 200)
+		if len(list.Messages) >= 6 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if len(list.Messages) != 6 {
+		t.Fatalf("expected reply and five transactional messages, got %d", len(list.Messages))
+	}
 	ctx = requestcontext.WithUserID(ctx, uuid.New())
 	call(h.operation("read"), msg.Ref, nil, 403)
 	call(h.operation("send"), q, nil, 403)

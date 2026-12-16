@@ -16,6 +16,8 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,7 +86,15 @@ func build(l login, q Request, draft bool, parent string) ([]byte, []string, err
 	if e := part(typ, "", []byte(body)); e != nil {
 		return nil, nil, e
 	}
+	limit, err := strconv.Atoi(os.Getenv("MAIL_ATTACHMENT_BYTES"))
+	if err != nil || limit <= 0 || limit > 6<<20 {
+		limit = 6 << 20
+	}
 	for _, f := range q.Files {
+		limit -= len(f.Data)
+		if limit < 0 {
+			return nil, nil, invalid
+		}
 		if f.Name == "" || len(f.Name) > 220 || strings.ContainsAny(f.Name, "/\\\r\n\x00") || len(f.Data) > 8<<20 {
 			return nil, nil, invalid
 		}

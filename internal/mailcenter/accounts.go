@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
+	"net/mail"
 	"os"
 	"regexp"
 	"strings"
@@ -198,6 +199,9 @@ func (h *Handler) credentials(address string) (string, []byte) {
 	return "{SHA512}" + base64.StdEncoding.EncodeToString(hash[:]), encrypted
 }
 func (h *Handler) allowed(address string) bool {
+	if sender, err := mail.ParseAddress(os.Getenv("SMTP_FROM")); err == nil && strings.EqualFold(sender.Address, address) {
+		return false
+	}
 	for _, d := range strings.Split(os.Getenv("MAIL_DOMAINS"), ",") {
 		if d != "" && strings.HasSuffix(address, "@"+d) {
 			return true
