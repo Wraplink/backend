@@ -31,3 +31,9 @@ MAIL_ATTACHMENT_BYTES can lower the 6 MiB total outbound attachment limit. The t
 4. Generate a fresh UUID for each intended send. Reuse the same `requestId` on transport retries. For `pending` or `uncertain`, reconcile the queue before sending again. For `accepted_without_copy`, check IMAP storage before taking further action.
 
 See the [Platform runbook](https://github.com/Wraplink/platform/blob/main/docs/mail-center.md) for DNS, certificate, backup and rollback procedures.
+
+## Mailbox editor
+
+`POST /api/v1/admin/mail/administrators` requires both Mail Center and mailbox management access. Submit `{"search":"mina"}` for up to 25 active access administrators or users granted `mail_center`, filtered by name or email. The result is an array of `id`, `name` and `email` objects. Search terms stay out of URL logs.
+
+Management responses include names and email addresses on assigned grants. Save each grant as `{"user":"<administrator UUID>","send":false}`. The server checks eligibility again and rejects duplicate assignments. An existing inactive grant can be retained or removed but cannot gain send rights. Quotas are positive integer bytes. The editor defaults to 1 GiB (1,073,741,824 bytes). Invalid values return a stable `code` with HTTP 400. Load the backend change before the updated editor.
