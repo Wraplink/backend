@@ -41,7 +41,8 @@ func (h *Handler) AdminOrders(w http.ResponseWriter,r *http.Request){
  rows,err:=h.service.repository.db.Query(r.Context(),`SELECT s.id,s.user_id,u.email,s.status,s.price_minor,s.currency,s.created_at,
  COALESCE((SELECT c.status FROM card_transfer_receipts c WHERE c.subscription_id=s.id),'')
  FROM user_subscriptions s JOIN users u ON u.id=s.user_id
- ORDER BY s.created_at DESC,s.id DESC LIMIT $1`,adminPageLimit(r))
+ WHERE ($2::text<>'pending' OR s.status='pending_payment') AND ($2<>'failed' OR EXISTS(SELECT 1 FROM payments p WHERE p.subscription_id=s.id AND p.status='failed' AND p.updated_at>=now()-interval '24 hours'))
+ ORDER BY s.created_at DESC,s.id DESC LIMIT $1`,adminPageLimit(r),r.URL.Query().Get("queue"))
  if err!=nil{writeJSONError(w,500,"database error");return};defer rows.Close()
  items:=make([]map[string]any,0)
  for rows.Next(){

@@ -147,6 +147,26 @@ func TestLocalDelivery(t *testing.T) {
 	if len(list.Messages) != 1 || list.Messages[0].Account != ids[1] {
 		t.Fatal("delivery or deduplication")
 	}
+	var summary struct {
+		Count   int
+		Version string
+		Latest  *time.Time
+	}
+	call(h.unread, nil, &summary, 200)
+	if summary.Count != 1 || summary.Latest == nil || summary.Version == "" {
+		t.Fatalf("unexpected inbox status %+v", summary)
+	}
+	var unread struct{ Messages []Message }
+	call(h.operation("messages"), Request{Ref: Ref{Folder: "INBOX"}, Unread: true}, &unread, 200)
+	if len(unread.Messages) != 1 || unread.Messages[0].Account != ids[1] {
+		t.Fatal("dashboard lookup changed unread state")
+	}
+	ctx = requestcontext.WithUserID(ctx, reader)
+	call(h.unread, nil, &summary, 200)
+	if summary.Count != 0 || summary.Latest != nil {
+		t.Fatal("summary exposed unrelated mailbox")
+	}
+	ctx = original
 	var msg Message
 	call(h.operation("read"), list.Messages[0].Ref, &msg, 200)
 	if len(msg.Files) != 1 || string(msg.Files[0].Data) != "file" {

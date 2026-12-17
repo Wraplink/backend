@@ -43,6 +43,7 @@ func (h *Handler) Routes(r chi.Router, manage, del func(http.Handler) http.Handl
 	r.With(manage).Get("/domains", h.domains)
 	r.With(manage).Post("/domains", h.domains)
 	r.Get("/usage", h.usage)
+ r.Get("/unread", h.unread)
 	r.With(manage).Post("/administrators", h.administrators)
 	r.With(manage).Get("/manage", h.list(true))
 	r.With(manage).Post("/manage", h.save)

@@ -268,6 +268,8 @@ func NewRouter(
 	r.Route("/api/v1/admin/access", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		r.Get("/me", paymentsHandler.AdminCapabilities)
+  r.Get("/operations", paymentsHandler.Operations(func() time.Duration {return dnsRegistryHandler.HealthTTL()}))
+  r.Put("/operations/reads", paymentsHandler.ReadOperations)
 		r.Get("/permissions", paymentsHandler.ListAdminPermissions)
 		r.Get("/users", paymentsHandler.AdminUsers)
 		r.Patch("/users/{userID}/status", paymentsHandler.AdminUpdateUserStatus)
@@ -275,7 +277,9 @@ func NewRouter(
 		r.Put("/users/{userID}/permissions/{permission}", paymentsHandler.UpdateAdminPermission)
 	})
 
-	r.With(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionContactMessages)).Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
+	contacts := r.With(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionContactMessages))
+	contacts.Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
+	contacts.Patch("/api/v1/admin/contact-messages/{id}/status", supportHandler.ContactStatus)
 	r.Route("/api/v1/admin/payment-reviews", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		r.Get("/discounts", paymentsHandler.AdminListDiscounts)

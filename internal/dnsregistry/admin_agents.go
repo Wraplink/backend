@@ -71,3 +71,10 @@ func (h *Handler) AdminAgents(w http.ResponseWriter, r *http.Request) {
 		Agents []agent `json:"agents"`
 	}{agents})
 }
+
+func (h *Handler) HealthTTL() time.Duration {
+	if h == nil {
+		return 0
+	}
+	return h.offlineAfter
+}

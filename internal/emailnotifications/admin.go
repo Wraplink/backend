@@ -76,7 +76,7 @@ func(h AdminHandler) Deliveries(w http.ResponseWriter,r *http.Request){
  if raw:=r.URL.Query().Get("limit");raw!=""{n,e:=strconv.Atoi(raw);if e!=nil||n<1||n>100{fail(w,400,"invalid limit");return};limit=n}
  before:=int64(0)
  if raw:=r.URL.Query().Get("before");raw!=""{n,e:=strconv.ParseInt(raw,10,64);if e!=nil||n<1{fail(w,400,"invalid cursor");return};before=n}
- rows,err:=h.Store.DB.Query(r.Context(),`SELECT id,user_id::text,event_code,status,attempts,created_at,sent_at FROM email_notification_outbox WHERE ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT $2`,before,limit)
+ rows,err:=h.Store.DB.Query(r.Context(),`SELECT id,user_id::text,event_code,status,attempts,created_at,sent_at FROM email_notification_outbox WHERE ($1::bigint=0 OR id<$1) AND (NOT $3::boolean OR status='failed') ORDER BY id DESC LIMIT $2`,before,limit,r.URL.Query().Get("status")=="failed")
  if err!=nil{fail(w,500,"could not load deliveries");return};defer rows.Close()
  items:=make([]map[string]any,0)
  for rows.Next(){var id int64;var user,code,status string;var attempts int;var created,sent any
