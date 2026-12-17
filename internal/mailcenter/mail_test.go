@@ -48,7 +48,7 @@ func TestLocalDelivery(t *testing.T) {
 		t.Fatal("missing mail settings")
 	}
 	prefix := actor.String()[:8]
-	if _, e = db.Exec(ctx, "INSERT INTO users(id,email,full_name,last_login_ip) VALUES($1,$2,'test','127.0.0.1')", actor, prefix+"@example.test"); e != nil {
+	if _, e = db.Exec(ctx, "INSERT INTO users(id,email,full_name,last_login_ip,account_status) VALUES($1,$2,'test','127.0.0.1','active')", actor, prefix+"@example.test"); e != nil {
 		t.Fatal(e)
 	}
 	defer db.Exec(ctx, "DELETE FROM users WHERE id=$1", actor)
@@ -67,12 +67,66 @@ func TestLocalDelivery(t *testing.T) {
 			}
 		}
 	}
+	if _, e = db.Exec(ctx, "INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'mail_center')", actor); e != nil {
+		t.Fatal(e)
+	}
+	var matches []struct {
+		ID          uuid.UUID
+		Name, Email string
+	}
+	call(h.administrators, map[string]string{"search": prefix}, &matches, 200)
+	if len(matches) != 1 || matches[0].ID != actor || matches[0].Name != "test" {
+		t.Fatal("administrator lookup")
+	}
 	var ids []string
 	for _, suffix := range []string{"@example.test", "@second.test"} {
 		var result map[string]string
 		call(h.save, map[string]any{"address": prefix + suffix, "enabled": true, "quota": 5000000, "grants": []any{map[string]any{"user": actor, "send": true}}}, &result, 200)
 		ids = append(ids, result["id"])
 	}
+	reader := uuid.New()
+	if _, e = db.Exec(ctx, "INSERT INTO users(id,email,full_name,last_login_ip,account_status) VALUES($1,$2,'reader','127.0.0.1','active')", reader, reader.String()+"@example.test"); e != nil {
+		t.Fatal(e)
+	}
+	defer db.Exec(ctx, "DELETE FROM users WHERE id=$1", reader)
+	edit := map[string]any{"id": ids[0], "address": prefix + "@example.test", "enabled": true, "quota": 5000000, "signature": "سلام", "aliases": []string{prefix + "-help@example.test"}, "grants": []any{map[string]any{"user": actor, "send": true}, map[string]any{"user": reader, "send": false}}}
+	call(h.save, edit, nil, 400)
+	if _, e = db.Exec(ctx, "INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'mail_center')", reader); e != nil {
+		t.Fatal(e)
+	}
+	var before, after []byte
+	if e = db.QueryRow(ctx, "SELECT secret FROM mail_accounts WHERE id=$1", ids[0]).Scan(&before); e != nil {
+		t.Fatal(e)
+	}
+	call(h.save, edit, nil, 200)
+	if e = db.QueryRow(ctx, "SELECT secret FROM mail_accounts WHERE id=$1", ids[0]).Scan(&after); e != nil || !bytes.Equal(before, after) {
+		t.Fatal("credential changed")
+	}
+	call(h.save, map[string]any{"address": prefix + "@example.test", "quota": 100}, nil, 400)
+	call(h.save, map[string]any{"address": prefix + "-help@example.test", "quota": 100}, nil, 400)
+	var managed []account
+	call(h.list(true), nil, &managed, 200)
+	var retained bool
+	for _, m := range managed {
+		if m.ID == ids[0] {
+			retained = len(m.Grants) == 2 && len(m.Aliases) == 1 && m.Signature == "سلام" && m.Quota == 5000000
+		}
+	}
+	if !retained {
+		t.Fatal("incomplete edit")
+	}
+	original := ctx
+	ctx = requestcontext.WithUserID(ctx, reader)
+	var readable []struct {
+		ID      string
+		CanSend bool
+	}
+	call(h.list(false), nil, &readable, 200)
+	if len(readable) != 1 || readable[0].ID != ids[0] || readable[0].CanSend {
+		t.Fatal("reader access")
+	}
+	call(h.operation("send"), Request{Ref: Ref{Account: ids[0]}, RequestID: uuid.NewString(), To: prefix + "@second.test", Body: "denied"}, nil, 403)
+	ctx = original
 	q := Request{Ref: Ref{Account: ids[0]}, Subject: "Receipt", To: prefix + "@second.test", Body: "Hello", RequestID: uuid.NewString(), Files: []File{{"sample.txt", []byte("file")}}}
 	var status map[string]string
 	call(h.operation("draft"), q, &status, 200)

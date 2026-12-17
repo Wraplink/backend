@@ -9,8 +9,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
 	"net/mail"
@@ -41,6 +43,7 @@ func (h *Handler) Routes(r chi.Router, manage, del func(http.Handler) http.Handl
 	r.With(manage).Get("/domains", h.domains)
 	r.With(manage).Post("/domains", h.domains)
 	r.Get("/usage", h.usage)
+	r.With(manage).Post("/administrators", h.administrators)
 	r.With(manage).Get("/manage", h.list(true))
 	r.With(manage).Post("/manage", h.save)
 	r.With(manage, del).Delete("/manage", h.save)
@@ -61,7 +64,7 @@ func (h *Handler) list(all bool) http.HandlerFunc {
 		var data json.RawMessage
 		err := h.db.QueryRow(ctx, `SELECT coalesce(json_agg(json_build_object('id',a.id,'address',a.address,'name',display_name,'signature',signature,'quota',quota_bytes,'forward',coalesce(forward_to,''),'enabled',a.enabled,'canSend',coalesce(g.can_send,false),
  'aliases',ARRAY(SELECT address FROM mail_aliases WHERE account_id=a.id),
- 'grants',CASE WHEN $2 THEN (SELECT coalesce(json_agg(json_build_object('user',user_id,'send',can_send)),'[]') FROM mail_grants WHERE account_id=a.id) END) ORDER BY a.address),'[]')
+ 'grants',CASE WHEN $2 THEN (SELECT coalesce(json_agg(json_build_object('user',mg.user_id,'send',mg.can_send,'name',u.full_name,'email',u.email) ORDER BY u.full_name,u.id),'[]') FROM mail_grants mg JOIN users u ON u.id=mg.user_id WHERE mg.account_id=a.id) END) ORDER BY a.address),'[]')
  FROM mail_accounts a JOIN mail_domains d ON d.name=a.domain LEFT JOIN mail_grants g ON g.account_id=a.id AND g.user_id=$1
  WHERE deleted_at IS NULL AND ($2 OR (a.enabled AND d.enabled AND g.user_id IS NOT NULL))`, actor, all).Scan(&data)
 		if err != nil {
@@ -81,16 +84,27 @@ type account struct {
 	Enabled                                        bool
 	Aliases                                        []string
 	Grants                                         []struct {
-		User uuid.UUID
+		User string
 		Send bool
 	}
 }
 
 func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 	var a account
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&a) != nil || !addressRE.MatchString(a.Address) || strings.ContainsAny(a.Name, "\r\n") {
-		fail(w)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&a); err != nil {
+		var bad *json.UnmarshalTypeError
+		if errors.As(err, &bad) && strings.EqualFold(bad.Field, "quota") {
+			invalidField(w, "invalid_quota")
+		} else {
+			invalidField(w, "invalid_request")
+		}
 		return
+	}
+	if r.Method != "DELETE" {
+		if code := h.validate(&a); code != "" {
+			invalidField(w, code)
+			return
+		}
 	}
 	ctx := r.Context()
 	actor, _ := requestcontext.UserID(ctx)
@@ -104,14 +118,10 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		fail(w)
 		return
 	}
-	if !h.allowed(a.Address) && r.Method != "DELETE" {
-		fail(w)
-		return
-	}
 	action := "update"
 	if r.Method == "DELETE" {
-		if a.Confirm != a.Address {
-			fail(w)
+		if a.Confirm != a.Address || !addressRE.MatchString(a.Address) {
+			invalidField(w, "confirmation")
 			return
 		}
 		action = "retire"
@@ -131,15 +141,37 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			e = tx.QueryRow(ctx, `UPDATE mail_accounts SET display_name=$3,signature=$4,quota_bytes=$5,enabled=$6 WHERE id=$1 AND address=$2 AND deleted_at IS NULL RETURNING id::text`, a.ID, a.Address, a.Name, a.Signature, a.Quota, a.Enabled).Scan(&a.ID)
 		}
 		if e != nil {
-			fail(w)
+			var pgerr *pgconn.PgError
+			if errors.Is(e, pgx.ErrNoRows) || errors.As(e, &pgerr) && pgerr.Code == "23505" {
+				if action == "create" {
+					invalidField(w, "address_taken")
+				} else {
+					invalidField(w, "missing_account")
+				}
+			} else {
+				fail(w)
+			}
 			return
+		}
+		for _, g := range a.Grants {
+			var valid bool
+			e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users u WHERE u.id=$1 AND `+eligibleAdmin+`)
+ OR EXISTS(SELECT FROM mail_grants WHERE user_id=$1 AND account_id=$2 AND (can_send OR NOT $3))`, g.User, a.ID, g.Send).Scan(&valid)
+			if e != nil {
+				fail(w)
+				return
+			}
+			if !valid {
+				invalidField(w, "invalid_admin")
+				return
+			}
 		}
 		if a.Forward != "" {
 			var ok bool
-			e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mail_accounts WHERE address=$1 AND forward_to IS NULL AND deleted_at IS NULL AND enabled)
+			e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mail_accounts WHERE address=$2 AND forward_to=$1) OR EXISTS(SELECT FROM mail_accounts a JOIN mail_domains d ON d.name=a.domain WHERE a.address=$1 AND a.forward_to IS NULL AND a.deleted_at IS NULL AND a.enabled AND d.enabled)
  AND NOT EXISTS(SELECT FROM mail_accounts WHERE forward_to=$2 AND deleted_at IS NULL)`, a.Forward, a.Address).Scan(&ok)
 			if e != nil || !ok {
-				fail(w)
+				invalidField(w, "invalid_forward")
 				return
 			}
 		}
@@ -162,13 +194,9 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, alias := range a.Aliases {
-			if !addressRE.MatchString(alias) || !h.allowed(alias) {
-				fail(w)
-				return
-			}
 			tag, err := tx.Exec(ctx, `INSERT INTO mail_aliases(address,account_id) SELECT $1,$2 WHERE NOT EXISTS(SELECT FROM mail_accounts WHERE address=$1)`, alias, a.ID)
 			if err != nil || tag.RowsAffected() != 1 {
-				fail(w)
+				invalidField(w, "alias_unavailable")
 				return
 			}
 		}
