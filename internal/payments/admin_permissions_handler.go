@@ -53,10 +53,15 @@ var sectionPermissions = []string{
 
 // AdminCapabilities reports only the authenticated caller's effective permissions.
 func (h *Handler) AdminCapabilities(w http.ResponseWriter, r *http.Request) {
+ sections:=h.effectivePermissions(w,r)
+ if sections!=nil {writeJSON(w,200,map[string]any{"permissions":sections})}
+}
+
+func (h *Handler) effectivePermissions(w http.ResponseWriter,r *http.Request) []string {
 	id, ok := requestcontext.UserID(r.Context())
 	if !ok {
 		writeJSONError(w, 401, "authentication required")
-		return
+		return nil
 	}
 	var access, review, discount bool
 	var sections []string
@@ -67,7 +72,7 @@ func (h *Handler) AdminCapabilities(w http.ResponseWriter, r *http.Request) {
   ARRAY(SELECT permission FROM admin_section_permissions WHERE user_id=$1 ORDER BY permission)`, id).
 		Scan(&access, &review, &discount, &sections); err != nil {
 		writeJSONError(w, 500, "authorization unavailable")
-		return
+		return nil
 	}
 	if access {
 		sections = append(append([]string{}, sectionPermissions...), "access")
@@ -81,7 +86,7 @@ func (h *Handler) AdminCapabilities(w http.ResponseWriter, r *http.Request) {
 		sections = append(sections, "discount_admin")
 	}
 	if os.Getenv("MAIL_CENTER_ENABLED")!="true" { sections=slices.DeleteFunc(sections,func(p string)bool{return p=="mail_center"||p=="mail_manage"||p=="mail_delete"}) }
- writeJSON(w, 200, map[string]any{"permissions": sections})
+ return append([]string{},sections...)
 }
 
 func (h *Handler) requireSection(w http.ResponseWriter, r *http.Request, permissions ...string) bool {

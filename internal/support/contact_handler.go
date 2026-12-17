@@ -38,6 +38,7 @@ func(h *Handler) AdminContactMessages(w http.ResponseWriter,r *http.Request){
  if v:=r.URL.Query().Get("limit");v!=""{n,e:=strconv.Atoi(v);if e!=nil||n<1||n>100{fail(w,400,"invalid limit");return};limit=n}
  var total int64
  filter:="WHERE ($1::text='' OR name ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%' OR subject ILIKE '%'||$1||'%' OR message ILIKE '%'||$1||'%')"
+ if r.URL.Query().Get("period")=="day"{filter+=" AND created_at>=now()-interval '24 hours'"}
  if err:=h.DB.QueryRow(r.Context(),"SELECT count(*) FROM contact_messages "+filter,q).Scan(&total);err!=nil{fail(w,500,"could not count contact messages");return}
  rows,err:=h.DB.Query(r.Context(),"SELECT id,name,email,subject,message,created_at FROM contact_messages "+filter+" ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",q,limit,(page-1)*limit)
  if err!=nil{fail(w,500,"could not load contact messages");return}

@@ -35,6 +35,7 @@ type File struct {
 }
 type Request struct {
 	Confirm bool
+	Unread  bool
 	Ref
 	Query, Action, To, Cc, Bcc, Body, Subject, RequestID, Since, Before string
 	Reply                                                               *Ref
@@ -275,6 +276,9 @@ func (h *Handler) messages(l login, q Request) ([]Message, uint32, error) {
 		return nil, 0, e
 	}
 	criteria := imap.NewSearchCriteria()
+	if q.Unread {
+		criteria.WithoutFlags = []string{imap.SeenFlag}
+	}
 	if q.Query != "" {
 		criteria.Text = []string{q.Query}
 	}
@@ -293,7 +297,7 @@ func (h *Handler) messages(l login, q Request) ([]Message, uint32, error) {
 	limit := (q.Page+1)*pageSize + 1
 	set := new(imap.SeqSet)
 	fetch := c.UidFetch
-	if q.Query == "" && q.Since == "" && q.Before == "" {
+	if !q.Unread && q.Query == "" && q.Since == "" && q.Before == "" {
 		if box.Messages == 0 {
 			return nil, status.Unseen, nil
 		}

@@ -268,6 +268,8 @@ func NewRouter(
 	r.Route("/api/v1/admin/access", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		r.Get("/me", paymentsHandler.AdminCapabilities)
+  r.Get("/operations", paymentsHandler.Operations(func() time.Duration {return dnsRegistryHandler.HealthTTL()}))
+  r.Put("/operations/reads", paymentsHandler.ReadOperations)
 		r.Get("/permissions", paymentsHandler.ListAdminPermissions)
 		r.Get("/users", paymentsHandler.AdminUsers)
 		r.Patch("/users/{userID}/status", paymentsHandler.AdminUpdateUserStatus)
