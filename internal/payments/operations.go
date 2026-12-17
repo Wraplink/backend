@@ -14,7 +14,7 @@ type operation struct{ permission, query string }
 // Sources are fixed SQL, never request data. Each queue has one current notification.
 var queues = map[string]operation{
 	"tickets":  {PermissionSupport, "SELECT t.id,t.updated_at at_time, NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.ticket_id=t.id AND m.sender_role='support') first_reply FROM support_tickets t WHERE t.status='open'"},
-	"contacts": {PermissionContactMessages, "SELECT id,created_at at_time FROM contact_messages WHERE created_at>=now()-interval '24 hours'"},
+	"contacts": {PermissionContactMessages, "SELECT c.id,c.created_at at_time,coalesce(e.changed_at,c.created_at) revision FROM contact_messages c LEFT JOIN contact_status_events e ON e.message_id=c.id AND e.version=c.status_version WHERE c.status IN ('new','in_progress')"},
 	"receipts": {"payment_review", "SELECT id,created_at at_time FROM card_transfer_receipts WHERE status='pending_review'"},
 	"wallet":   {"payment_review", "SELECT id,created_at at_time FROM wallet_card_receipts WHERE status='pending_review'"},
 	"failed":   {PermissionOrders, "SELECT subscription_id id,updated_at at_time FROM payments WHERE status='failed' AND subscription_id IS NOT NULL AND updated_at>=now()-interval '24 hours'"},
@@ -88,12 +88,16 @@ func (h *Handler) Operations(ttl func() time.Duration) http.HandlerFunc {
 					}
 					args = []any{time.Now().Add(-ttl())}
 				}
+				revision := "at_time"
+				if key == "contacts" {
+					revision = "revision"
+				}
 				extra := ""
 				if key == "tickets" {
 					extra = "'firstReply',count(*) FILTER(WHERE first_reply),"
 				}
 				load(key, `SELECT jsonb_build_object(`+extra+`'count',count(*),'oldest',min(at_time),'latest',max(at_time),
- 'version',md5(coalesce(extract(epoch from max(at_time))::text,'')||coalesce(max(id::text) FILTER(WHERE at_time IS NOT NULL),''))) FROM (`+q.query+`) q`, args...)
+ 'version',md5(coalesce(extract(epoch from max(`+revision+`))::text,'')||coalesce(max(id::text) FILTER(WHERE at_time IS NOT NULL),''))) FROM (`+q.query+`) q`, args...)
 			}
 		}
 		if len(dates) > 0 {

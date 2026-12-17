@@ -277,7 +277,9 @@ func NewRouter(
 		r.Put("/users/{userID}/permissions/{permission}", paymentsHandler.UpdateAdminPermission)
 	})
 
-	r.With(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionContactMessages)).Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
+	contacts := r.With(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionContactMessages))
+	contacts.Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
+	contacts.Patch("/api/v1/admin/contact-messages/{id}/status", supportHandler.ContactStatus)
 	r.Route("/api/v1/admin/payment-reviews", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		r.Get("/discounts", paymentsHandler.AdminListDiscounts)
