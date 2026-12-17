@@ -75,10 +75,11 @@ func TestOperationsDatabase(t *testing.T) {
 		t.Fatal("invalid response")
 	}
 	var ticket struct {
-		Count   int
-		Version string
+		Count      int
+		FirstReply int
+		Version    string
 	}
-	if json.Unmarshal(before["tickets"], &ticket) != nil || ticket.Count < 1 || ticket.Version == "" {
+	if json.Unmarshal(before["tickets"], &ticket) != nil || ticket.Count < 1 || ticket.FirstReply < 1 || ticket.Version == "" {
 		t.Fatal("missing open ticket")
 	}
 	call(`{"tickets":"`+ticket.Version+`"}`, 200)

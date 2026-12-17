@@ -13,7 +13,7 @@ type operation struct{ permission, query string }
 
 // Sources are fixed SQL, never request data. Each queue has one current notification.
 var queues = map[string]operation{
-	"tickets":  {PermissionSupport, "SELECT id,updated_at at_time FROM support_tickets WHERE status='open'"},
+	"tickets":  {PermissionSupport, "SELECT t.id,t.updated_at at_time, NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.ticket_id=t.id AND m.sender_role='support') first_reply FROM support_tickets t WHERE t.status='open'"},
 	"contacts": {PermissionContactMessages, "SELECT id,created_at at_time FROM contact_messages WHERE created_at>=now()-interval '24 hours'"},
 	"receipts": {"payment_review", "SELECT id,created_at at_time FROM card_transfer_receipts WHERE status='pending_review'"},
 	"wallet":   {"payment_review", "SELECT id,created_at at_time FROM wallet_card_receipts WHERE status='pending_review'"},
@@ -88,7 +88,11 @@ func (h *Handler) Operations(ttl func() time.Duration) http.HandlerFunc {
 					}
 					args = []any{time.Now().Add(-ttl())}
 				}
-				load(key, `SELECT jsonb_build_object('count',count(*),'oldest',min(at_time),'latest',max(at_time),
+				extra := ""
+				if key == "tickets" {
+					extra = "'firstReply',count(*) FILTER(WHERE first_reply),"
+				}
+				load(key, `SELECT jsonb_build_object(`+extra+`'count',count(*),'oldest',min(at_time),'latest',max(at_time),
  'version',md5(coalesce(extract(epoch from max(at_time))::text,'')||coalesce(max(id::text) FILTER(WHERE at_time IS NOT NULL),''))) FROM (`+q.query+`) q`, args...)
 			}
 		}
