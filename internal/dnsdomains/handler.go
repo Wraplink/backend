@@ -39,11 +39,11 @@ func databaseError(w http.ResponseWriter,err error){
  respond(w,500,map[string]string{"error":"internal error"})
 }
 // Mount only within the existing authenticated, admin-authorized router group.
-func (h Handler) Routes(r chi.Router){
- r.Get("/",h.List)
- r.Post("/",h.Create)
- r.Put("/{id}",h.Update)
- r.Delete("/{id}",h.Delete)
+func (h Handler) Routes(r chi.Router,guard func(...string)func(http.Handler)http.Handler){
+ r.With(guard("domains_view")).Get("/",h.List)
+ r.With(guard("domains_save")).Post("/",h.Create)
+ r.With(guard("domains_save")).Put("/{id}",h.Update)
+ r.With(guard("domains_delete")).Delete("/{id}",h.Delete)
 }
 
  // Snapshot exposes managed policies to authenticated control-plane nodes.

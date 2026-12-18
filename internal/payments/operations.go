@@ -13,12 +13,12 @@ type operation struct{ permission, query string }
 
 // Sources are fixed SQL, never request data. Each queue has one current notification.
 var queues = map[string]operation{
-	"tickets":  {PermissionSupport, "SELECT t.id,t.updated_at at_time, NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.ticket_id=t.id AND m.sender_role='support') first_reply FROM support_tickets t WHERE t.status='open'"},
-	"contacts": {PermissionContactMessages, "SELECT c.id,c.created_at at_time,coalesce(e.changed_at,c.created_at) revision FROM contact_messages c LEFT JOIN contact_status_events e ON e.message_id=c.id AND e.version=c.status_version WHERE c.status IN ('new','in_progress')"},
-	"receipts": {"payment_review", "SELECT id,created_at at_time FROM card_transfer_receipts WHERE status='pending_review'"},
-	"wallet":   {"payment_review", "SELECT id,created_at at_time FROM wallet_card_receipts WHERE status='pending_review'"},
+	"tickets":  {"tickets_view", "SELECT t.id,t.updated_at at_time, NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.ticket_id=t.id AND m.sender_role='support') first_reply FROM support_tickets t WHERE t.status='open'"},
+	"contacts": {"contacts_view", "SELECT c.id,c.created_at at_time,coalesce(e.changed_at,c.created_at) revision FROM contact_messages c LEFT JOIN contact_status_events e ON e.message_id=c.id AND e.version=c.status_version WHERE c.status IN ('new','in_progress')"},
+	"receipts": {"receipts_view", "SELECT id,created_at at_time FROM card_transfer_receipts WHERE status='pending_review'"},
+	"wallet":   {"receipts_view", "SELECT id,created_at at_time FROM wallet_card_receipts WHERE status='pending_review'"},
 	"failed":   {PermissionOrders, "SELECT subscription_id id,updated_at at_time FROM payments WHERE status='failed' AND subscription_id IS NOT NULL AND updated_at>=now()-interval '24 hours'"},
-	"delivery": {PermissionEmailNotifications, "SELECT id,created_at at_time FROM email_notification_outbox WHERE status='failed'"},
+	"delivery": {"email_view", "SELECT id,created_at at_time FROM email_notification_outbox WHERE status='failed'"},
 	"agents":   {PermissionNetworkMonitor, "SELECT id,last_seen_at at_time FROM network_agent_health WHERE status<>'online' OR last_seen_at<=$1"},
 	"mail":     {"mail_center", ""},
 }

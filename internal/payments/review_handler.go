@@ -15,18 +15,18 @@ import (
  "backend/internal/requestcontext"
 )
 
-func (h *Handler) reviewAdmin(w http.ResponseWriter,r *http.Request)(uuid.UUID,bool){
+func (h *Handler) reviewAdmin(w http.ResponseWriter,r *http.Request, action string)(uuid.UUID,bool){
  userID,ok:=requestcontext.UserID(r.Context())
  if !ok {writeJSONError(w,401,"authentication required");return uuid.Nil,false}
  var allowed bool
- err:=h.service.repository.db.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM payment_review_admins WHERE user_id=$1)",userID).Scan(&allowed)
+ err:=h.service.repository.db.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM payment_review_admins WHERE user_id=$1) OR EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1 AND permission=ANY($2))",userID,grantSources([]string{action})).Scan(&allowed)
  if err!=nil {writeJSONError(w,500,"authorization unavailable");return uuid.Nil,false}
  if !allowed {writeJSONError(w,403,"payment reviewer access required");return uuid.Nil,false}
  return userID,true
 }
 
 func (h *Handler) PendingReceipts(w http.ResponseWriter,r *http.Request){
- _,ok:=h.reviewAdmin(w,r);if !ok{return}
+ _,ok:=h.reviewAdmin(w,r,"receipts_view");if !ok{return}
  account:=strings.TrimSpace(r.URL.Query().Get("account"))
  orderText:=strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("orderNumber"))),"WL-")
  var orderNumber int64
@@ -74,7 +74,7 @@ func (h *Handler) PendingReceipts(w http.ResponseWriter,r *http.Request){
 }
 
 func (h *Handler) ReceiptAttachment(w http.ResponseWriter,r *http.Request){
- _,ok:=h.reviewAdmin(w,r);if !ok{return}
+ _,ok:=h.reviewAdmin(w,r,"receipts_view");if !ok{return}
  id,err:=uuid.Parse(chi.URLParam(r,"receiptID"));if err!=nil {writeJSONError(w,400,"invalid receipt ID");return}
  var data []byte;var contentType string
  err=h.service.repository.db.QueryRow(r.Context(),"SELECT receipt_bytes,content_type FROM card_transfer_receipts WHERE id=$1",id).Scan(&data,&contentType)
@@ -88,7 +88,7 @@ func (h *Handler) ReceiptAttachment(w http.ResponseWriter,r *http.Request){
 }
 
 func (h *Handler) ReviewReceipt(w http.ResponseWriter,r *http.Request){
- reviewer,ok:=h.reviewAdmin(w,r);if !ok{return}
+ reviewer,ok:=h.reviewAdmin(w,r,"receipts_decide");if !ok{return}
  id,err:=uuid.Parse(chi.URLParam(r,"receiptID"));if err!=nil {writeJSONError(w,400,"invalid receipt ID");return}
  var body struct{Decision string `json:"decision"`}
  if err=json.NewDecoder(http.MaxBytesReader(w,r.Body,2048)).Decode(&body);err!=nil || (body.Decision!="approved" && body.Decision!="rejected"){writeJSONError(w,400,"decision must be approved or rejected");return}

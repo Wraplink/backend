@@ -50,14 +50,14 @@ func(h *DepositHandler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request)
  if tx.Commit(r.Context())!=nil{writeJSONError(w,500,"could not submit receipt");return}
  writeJSON(w,201,map[string]any{"id":id,"status":"pending_review"})
 }
-func(h *DepositHandler) ReviewAdmin(w http.ResponseWriter,r *http.Request)(uuid.UUID,bool){
+func(h *DepositHandler) ReviewAdmin(w http.ResponseWriter,r *http.Request, action string)(uuid.UUID,bool){
  reviewer,ok:=authenticatedUserID(w,r);if !ok{return uuid.Nil,false}
  var allowed bool
- if h.service.repository.db.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM payment_review_admins WHERE user_id=$1)",reviewer).Scan(&allowed)!=nil{writeJSONError(w,500,"authorization unavailable");return uuid.Nil,false}
+ if h.service.repository.db.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM payment_review_admins WHERE user_id=$1) OR EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1 AND permission=ANY($2))",reviewer,grantSources([]string{action})).Scan(&allowed)!=nil{writeJSONError(w,500,"authorization unavailable");return uuid.Nil,false}
  if !allowed{writeJSONError(w,403,"reviewer permission required");return uuid.Nil,false};return reviewer,true
 }
 func(h *DepositHandler) PendingCardReceipts(w http.ResponseWriter,r *http.Request){
- _,ok:=h.ReviewAdmin(w,r);if !ok{return}
+ _,ok:=h.ReviewAdmin(w,r,"receipts_view");if !ok{return}
  rows,e:=h.service.repository.db.Query(r.Context(),`SELECT c.id,c.deposit_id,c.filename,c.content_type,d.amount_minor,d.currency,c.created_at,u.email,u.full_name FROM wallet_card_receipts c JOIN wallet_deposits d ON d.id=c.deposit_id JOIN users u ON u.id=c.user_id WHERE c.status='pending_review' ORDER BY c.created_at DESC LIMIT 100`)
  if e!=nil{writeJSONError(w,500,"could not list receipts");return};defer rows.Close()
  items:=make([]map[string]any,0)
@@ -69,7 +69,7 @@ func(h *DepositHandler) PendingCardReceipts(w http.ResponseWriter,r *http.Reques
  writeJSON(w,200,map[string]any{"receipts":items})
 }
 func(h *DepositHandler) CardReceiptAttachment(w http.ResponseWriter,r *http.Request){
- _,ok:=h.ReviewAdmin(w,r);if !ok{return}
+ _,ok:=h.ReviewAdmin(w,r,"receipts_view");if !ok{return}
  id,e:=uuid.Parse(chi.URLParam(r,"receiptID"));if e!=nil{writeJSONError(w,400,"invalid receipt");return}
  var b []byte;var typ string
  e=h.service.repository.db.QueryRow(r.Context(),"SELECT receipt_bytes,content_type FROM wallet_card_receipts WHERE id=$1",id).Scan(&b,&typ)
@@ -77,7 +77,7 @@ func(h *DepositHandler) CardReceiptAttachment(w http.ResponseWriter,r *http.Requ
  w.Header().Set("Content-Type",typ);w.Header().Set("Content-Disposition","attachment; filename=wallet-receipt");w.Header().Set("X-Content-Type-Options","nosniff");w.Write(b)
 }
 func(h *DepositHandler) DecideCardReceipt(w http.ResponseWriter,r *http.Request){
- reviewer,ok:=h.ReviewAdmin(w,r);if !ok{return}
+ reviewer,ok:=h.ReviewAdmin(w,r,"wallet_decide");if !ok{return}
  id,e:=uuid.Parse(chi.URLParam(r,"receiptID"));if e!=nil{writeJSONError(w,400,"invalid receipt");return}
  var body struct{Decision string `json:"decision"`}
  if json.NewDecoder(http.MaxBytesReader(w,r.Body,2048)).Decode(&body)!=nil||(body.Decision!="approved"&&body.Decision!="rejected"){writeJSONError(w,400,"invalid decision");return}

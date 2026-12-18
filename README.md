@@ -157,3 +157,5 @@ Backend can persist and manage SNI and Full Route leases for multiple DNS contro
 [Content protection Backend contract and rollout limits](docs/content-protection.md)
 
 See [Mail Center setup and API](docs/mail-center.md) for the optional admin module.
+
+See [Administrative access and migration 137](docs/admin-rbac.md) for the endpoint map, assignment API and rollout.

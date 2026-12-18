@@ -17,7 +17,7 @@ func (h *Handler) ListPaymentMethods(w http.ResponseWriter,r *http.Request) {
 }
 
 func (h *Handler) AdminSetPaymentMethod(w http.ResponseWriter,r *http.Request) {
- if !h.requireSection(w,r,PermissionPaymentMethods){return}
+ if !h.requireSection(w,r,"methods_update"){return}
  method:=chi.URLParam(r,"method")
  if method!="card"&&method!="isp"&&method!="crypto"{writeJSONError(w,400,"invalid payment method");return}
  var body struct{Enabled *bool `json:"enabled"`}

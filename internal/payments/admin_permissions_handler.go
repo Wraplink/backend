@@ -7,9 +7,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"io"
 	"net/http"
+	"os"
 	"slices"
- "os"
 )
 
 func (h *Handler) requireAccessAdmin(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -31,33 +32,50 @@ func (h *Handler) requireAccessAdmin(w http.ResponseWriter, r *http.Request) (uu
 }
 
 const (
-	PermissionUsers           = "users"
-	PermissionOrders          = "orders"
-	PermissionPaymentMethods  = "payment_methods"
-	PermissionPlans           = "plans"
-	PermissionStarterPlans    = "starter_plans"
-	PermissionSupport         = "support"
-	PermissionContactMessages = "contact_messages"
-	PermissionNetworkMonitor  = "network_monitor"
-	PermissionNetworkManage   = "network_manage"
-	PermissionDomainPolicies  = "domain_policies"
-	PermissionAuthentication  = "authentication"
- PermissionEmailNotifications = "email_notifications"
+	PermissionUsers              = "users"
+	PermissionOrders             = "orders"
+	PermissionPaymentMethods     = "payment_methods"
+	PermissionPlans              = "plans"
+	PermissionStarterPlans       = "starter_plans"
+	PermissionSupport            = "support"
+	PermissionContactMessages    = "contact_messages"
+	PermissionNetworkMonitor     = "network_monitor"
+	PermissionNetworkManage      = "network_manage"
+	PermissionDomainPolicies     = "domain_policies"
+	PermissionAuthentication     = "authentication"
+	PermissionEmailNotifications = "email_notifications"
 )
 
+// Keep the catalog in sidebar order. Financial bundles live in their own tables.
 var sectionPermissions = []string{
-	PermissionUsers, PermissionOrders, PermissionPaymentMethods, PermissionPlans,
-	PermissionStarterPlans, PermissionSupport, PermissionContactMessages,
-	PermissionNetworkMonitor, PermissionNetworkManage, PermissionDomainPolicies, PermissionAuthentication, PermissionEmailNotifications, "mail_center", "mail_manage", "mail_delete",
+	"dashboard_view",
+	PermissionUsers, PermissionAuthentication, "auth_view", "auth_update",
+	PermissionOrders, "receipts_view", "receipts_decide", "wallet_decide",
+	PermissionPlans, "plans_view", "plans_save", "plans_retire",
+	PermissionStarterPlans, "starter_view", "starter_create", "starter_update",
+	PermissionNetworkMonitor, PermissionNetworkManage, "usage_reconcile",
+	"sessions_view", "sessions_disconnect", "dns_view", "dns_clear",
+	"nodes_delete", "ip_release", "lifecycle_manage",
+	"proxy_view", "proxy_update", "proxy_revoke", "blocked_manage",
+	PermissionDomainPolicies, "domains_view", "domains_save", "domains_delete", "protection_view", "protection_manage",
+	PermissionSupport, "tickets_view", "tickets_reply", "tickets_status",
+	PermissionContactMessages, "contacts_view", "contacts_update",
+	"mail_center", "mail_manage", "mail_delete",
+	PermissionEmailNotifications, "email_view", "email_settings", "email_test", "email_publish", "email_message",
+	PermissionPaymentMethods, "methods_view", "methods_update", "cards_create", "cards_update",
+	"discounts_view", "discounts_create", "discounts_disable", "discounts_email",
 }
 
 // AdminCapabilities reports only the authenticated caller's effective permissions.
 func (h *Handler) AdminCapabilities(w http.ResponseWriter, r *http.Request) {
- sections:=h.effectivePermissions(w,r)
- if sections!=nil {writeJSON(w,200,map[string]any{"permissions":sections})}
+	w.Header().Set("Cache-Control", "private, no-store")
+	sections := h.effectivePermissions(w, r)
+	if sections != nil {
+		writeJSON(w, 200, map[string]any{"permissions": sections})
+	}
 }
 
-func (h *Handler) effectivePermissions(w http.ResponseWriter,r *http.Request) []string {
+func (h *Handler) effectivePermissions(w http.ResponseWriter, r *http.Request) []string {
 	id, ok := requestcontext.UserID(r.Context())
 	if !ok {
 		writeJSONError(w, 401, "authentication required")
@@ -75,9 +93,12 @@ func (h *Handler) effectivePermissions(w http.ResponseWriter,r *http.Request) []
 		return nil
 	}
 	if access {
-		sections = append(append([]string{}, sectionPermissions...), "access")
-	} else if slices.Contains(sections, PermissionNetworkManage) && !slices.Contains(sections, PermissionNetworkMonitor) {
-		sections = append(sections, PermissionNetworkMonitor)
+		for _, key := range sectionPermissions {
+			if financialRole(key) == "" && !slices.Contains(sections, key) {
+				sections = append(sections, key)
+			}
+		}
+		sections = append(sections, "access")
 	}
 	if review {
 		sections = append(sections, "payment_review")
@@ -85,8 +106,14 @@ func (h *Handler) effectivePermissions(w http.ResponseWriter,r *http.Request) []
 	if discount {
 		sections = append(sections, "discount_admin")
 	}
-	if os.Getenv("MAIL_CENTER_ENABLED")!="true" { sections=slices.DeleteFunc(sections,func(p string)bool{return p=="mail_center"||p=="mail_manage"||p=="mail_delete"}) }
- return append([]string{},sections...)
+	sections = expandSections(sections)
+	if os.Getenv("MAIL_CENTER_ENABLED") != "true" {
+		sections = slices.DeleteFunc(sections, func(p string) bool { return p == "mail_center" || p == "mail_manage" || p == "mail_delete" })
+	}
+	if len(sections) > 0 && !slices.Contains(sections, "dashboard_view") {
+		sections = append(sections, "dashboard_view")
+	}
+	return append([]string{}, sections...)
 }
 
 func (h *Handler) requireSection(w http.ResponseWriter, r *http.Request, permissions ...string) bool {
@@ -95,11 +122,12 @@ func (h *Handler) requireSection(w http.ResponseWriter, r *http.Request, permiss
 		writeJSONError(w, 401, "authentication required")
 		return false
 	}
+	permissions = grantSources(permissions)
 	var allowed bool
 	err := h.service.repository.db.QueryRow(r.Context(), `SELECT
   EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1)
   OR EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1
-    AND (permission=ANY($2) OR ('network_monitor'=ANY($2) AND permission='network_manage')))`, id, permissions).Scan(&allowed)
+    AND permission=ANY($2))`, id, permissions).Scan(&allowed)
 	if err != nil {
 		writeJSONError(w, 500, "authorization unavailable")
 		return false
@@ -132,14 +160,25 @@ func (h *Handler) ListAdminPermissions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireAccessAdmin(w, r); !ok {
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	var target *uuid.UUID
+	if raw := r.URL.Query().Get("userId"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil || id == uuid.Nil {
+			writeJSONError(w, 400, "invalid user ID")
+			return
+		}
+		target = &id
+	}
 	rows, err := h.service.repository.db.Query(r.Context(), `SELECT u.id,u.email,
  EXISTS(SELECT 1 FROM payment_review_admins p WHERE p.user_id=u.id),
  EXISTS(SELECT 1 FROM discount_admins d WHERE d.user_id=u.id),
  ARRAY(SELECT permission FROM admin_section_permissions a WHERE a.user_id=u.id ORDER BY permission)
- FROM users u WHERE EXISTS(SELECT 1 FROM payment_review_admins p WHERE p.user_id=u.id)
+ FROM users u WHERE u.account_status <> 'deleted' AND NOT EXISTS (SELECT FROM access_admins a WHERE a.user_id=u.id)
+ AND ($1::uuid=u.id OR ($1 IS NULL AND (EXISTS(SELECT 1 FROM payment_review_admins p WHERE p.user_id=u.id)
  OR EXISTS(SELECT 1 FROM discount_admins d WHERE d.user_id=u.id)
  OR EXISTS(SELECT 1 FROM admin_section_permissions a WHERE a.user_id=u.id)
- ORDER BY u.email LIMIT 500`)
+ ))) ORDER BY u.email LIMIT 500`, target)
 	if err != nil {
 		writeJSONError(w, 500, "database error")
 		return
@@ -175,26 +214,28 @@ func (h *Handler) UpdateAdminPermission(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	permission := chi.URLParam(r, "permission")
-	var table string
-	switch permission {
-	case "payment_review":
-		table = "payment_review_admins"
-	case "discount_admin":
-		table = "discount_admins"
-	default:
-		if !slices.Contains(sectionPermissions, permission) {
+	var body struct {
+		Enabled  *bool    `json:"enabled"`
+		Expected []string `json:"expected"`
+		Assigned []string `json:"assigned"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	batch := permission == ""
+	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF || (batch && (body.Expected == nil || body.Assigned == nil || body.Enabled != nil)) || (!batch && (body.Enabled == nil || body.Assigned != nil || body.Expected != nil)) {
+		writeJSONError(w, 400, "invalid permission request")
+		return
+	}
+	valid := append(slices.Clone(sectionPermissions), "payment_review", "discount_admin")
+	requested := []string{permission}
+	if batch {
+		requested = append(slices.Clone(body.Assigned), body.Expected...)
+	}
+	for _, id := range requested {
+		if !slices.Contains(valid, id) {
 			writeJSONError(w, 400, "invalid permission")
 			return
 		}
-	}
-	var body struct {
-		Enabled *bool `json:"enabled"`
-	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&body); err != nil || body.Enabled == nil {
-		writeJSONError(w, 400, "enabled boolean required")
-		return
 	}
 	tx, err := h.service.repository.db.Begin(r.Context())
 	if err != nil {
@@ -212,28 +253,86 @@ func (h *Handler) UpdateAdminPermission(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, 500, "database error")
 		return
 	}
-	if table == "" {
-		if *body.Enabled {
-			_, err = tx.Exec(r.Context(), "INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,$2) ON CONFLICT DO NOTHING", target, permission)
-		} else {
-			_, err = tx.Exec(r.Context(), "DELETE FROM admin_section_permissions WHERE user_id=$1 AND permission=$2", target, permission)
+	var protected bool
+	if err = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1) OR EXISTS(SELECT 1 FROM users WHERE id=$1 AND account_status='deleted')", target).Scan(&protected); err != nil {
+		writeJSONError(w, 500, "authorization unavailable")
+		return
+	}
+	if protected || target == actor || target == uuid.Nil {
+		writeJSONError(w, 403, "protected account")
+		return
+	}
+	changes := map[string]bool{}
+	if batch {
+		var current []string
+		err = tx.QueryRow(r.Context(), `SELECT ARRAY(SELECT permission FROM admin_section_permissions WHERE user_id=$1
+ UNION ALL SELECT 'payment_review' FROM payment_review_admins WHERE user_id=$1
+ UNION ALL SELECT 'discount_admin' FROM discount_admins WHERE user_id=$1)`, target).Scan(&current)
+		if err != nil {
+			writeJSONError(w, 500, "database error")
+			return
 		}
-	} else if *body.Enabled {
-		_, err = tx.Exec(r.Context(), "INSERT INTO "+table+"(user_id) VALUES($1) ON CONFLICT DO NOTHING", target)
+		slices.Sort(current)
+		slices.Sort(body.Expected)
+		if !slices.Equal(current, body.Expected) {
+			writeJSONError(w, 409, "assignments changed")
+			return
+		}
+		for _, id := range valid {
+			if enabled := slices.Contains(body.Assigned, id); enabled != slices.Contains(current, id) {
+				changes[id] = enabled
+			}
+		}
 	} else {
-		_, err = tx.Exec(r.Context(), "DELETE FROM "+table+" WHERE user_id=$1", target)
+		changes[permission] = *body.Enabled
 	}
-	if err != nil {
-		writeJSONError(w, 500, "database error")
-		return
+	// Lock the actor's delegation authority until commit. Independent financial
+	// roles cannot be delegated by an access administrator who lacks them.
+	for _, role := range []struct{ key, table string }{{"access", "access_admins"}, {"payment_review", "payment_review_admins"}, {"discount_admin", "discount_admins"}} {
+		needed := role.key == "access"
+		for key := range changes {
+			if financialRole(key) == role.key {
+				needed = true
+			}
+		}
+		if !needed {
+			continue
+		}
+		var owner uuid.UUID
+		if err = tx.QueryRow(r.Context(), "SELECT user_id FROM "+role.table+" WHERE user_id=$1 FOR SHARE", actor).Scan(&owner); err != nil {
+			writeJSONError(w, 403, "outside delegation scope")
+			return
+		}
 	}
-	_, err = tx.Exec(r.Context(), "INSERT INTO admin_permission_events(actor_id,target_id,permission,enabled) VALUES($1,$2,$3,$4)", actor, target, permission, *body.Enabled)
-	if err != nil {
-		writeJSONError(w, 500, "audit write failed")
-		return
+	for permission, enabled := range changes {
+		table := map[string]string{"payment_review": "payment_review_admins", "discount_admin": "discount_admins"}[permission]
+		if table == "" {
+			if enabled {
+				_, err = tx.Exec(r.Context(), "INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,$2) ON CONFLICT DO NOTHING", target, permission)
+			} else {
+				_, err = tx.Exec(r.Context(), "DELETE FROM admin_section_permissions WHERE user_id=$1 AND permission=$2", target, permission)
+			}
+		} else if enabled {
+			_, err = tx.Exec(r.Context(), "INSERT INTO "+table+"(user_id) VALUES($1) ON CONFLICT DO NOTHING", target)
+		} else {
+			_, err = tx.Exec(r.Context(), "DELETE FROM "+table+" WHERE user_id=$1", target)
+		}
+		if err != nil {
+			writeJSONError(w, 500, "database error")
+			return
+		}
+		_, err = tx.Exec(r.Context(), "INSERT INTO admin_permission_events(actor_id,target_id,permission,enabled) VALUES($1,$2,$3,$4)", actor, target, permission, enabled)
+		if err != nil {
+			writeJSONError(w, 500, "audit write failed")
+			return
+		}
 	}
 	if err = tx.Commit(r.Context()); err != nil {
 		writeJSONError(w, 500, "database error")
+		return
+	}
+	if batch {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"userId": target, "permission": permission, "enabled": *body.Enabled})
