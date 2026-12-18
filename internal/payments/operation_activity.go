@@ -13,8 +13,8 @@ func activitySQL(perms []string) string {
 		{PermissionOrders, "SELECT 'order' kind,created_at stamp,order_number::text ref FROM user_subscriptions"},
 		{PermissionOrders, "SELECT 'activation' kind,activated_at stamp,order_number::text ref FROM user_subscriptions WHERE activated_at IS NOT NULL"},
 		{PermissionOrders, "SELECT status kind,coalesce(completed_at,updated_at) stamp,subscription_id::text ref FROM payments WHERE status IN ('failed','succeeded') AND subscription_id IS NOT NULL"},
-		{PermissionSupport, "SELECT 'ticket' kind,created_at stamp,id::text ref FROM support_tickets"},
-		{PermissionContactMessages, "SELECT 'contact' kind,created_at stamp,id::text ref FROM contact_messages"},
+		{"tickets_view", "SELECT 'ticket' kind,created_at stamp,id::text ref FROM support_tickets"},
+		{"contacts_view", "SELECT 'contact' kind,created_at stamp,id::text ref FROM contact_messages"},
 		{"access", "SELECT 'permission' kind,created_at stamp,id::text ref FROM admin_permission_events"},
 		{"payment_review", "SELECT decision kind,created_at stamp,id::text ref FROM payment_review_events"},
 	}

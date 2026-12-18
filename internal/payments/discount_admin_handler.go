@@ -19,11 +19,11 @@ import (
  "backend/internal/requestcontext"
 )
 
-func (h *Handler) discountAdmin(w http.ResponseWriter,r *http.Request) bool {
+func (h *Handler) discountAdmin(w http.ResponseWriter,r *http.Request, action string) bool {
  userID,ok:=requestcontext.UserID(r.Context())
  if !ok {writeJSONError(w,401,"authentication required");return false}
  var allowed bool
- err:=h.service.repository.db.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM discount_admins WHERE user_id=$1)",userID).Scan(&allowed)
+ err:=h.service.repository.db.QueryRow(r.Context(),"SELECT EXISTS(SELECT 1 FROM discount_admins WHERE user_id=$1) OR EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1 AND permission=ANY($2))",userID,grantSources([]string{action})).Scan(&allowed)
  if err!=nil {writeJSONError(w,500,"authorization unavailable");return false}
  if !allowed {writeJSONError(w,403,"discount administrator access required");return false}
  return true
@@ -42,7 +42,7 @@ type discountAdminRequest struct {
 }
 
 func (h *Handler) AdminListDiscounts(w http.ResponseWriter,r *http.Request){
- if !h.discountAdmin(w,r){return}
+ if !h.discountAdmin(w,r,"discounts_view"){return}
  rows,err:=h.service.repository.db.Query(r.Context(),`SELECT d.id,d.code,d.discount_type,d.discount_value,d.currency,d.active,d.starts_at,d.expires_at,d.max_redemptions,d.redemptions,d.created_at,d.assigned_user_id,u.email,
  (SELECT status FROM discount_email_attempts a WHERE a.discount_id=d.id ORDER BY attempted_at DESC,id DESC LIMIT 1),
  (SELECT max(attempted_at) FROM discount_email_attempts a WHERE a.discount_id=d.id),
@@ -60,7 +60,7 @@ func (h *Handler) AdminListDiscounts(w http.ResponseWriter,r *http.Request){
 }
 
 func (h *Handler) AdminCreateDiscount(w http.ResponseWriter,r *http.Request){
- if !h.discountAdmin(w,r){return}
+ if !h.discountAdmin(w,r,"discounts_create"){return}
  var req discountAdminRequest
  dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));dec.DisallowUnknownFields()
  if err:=dec.Decode(&req);err!=nil {writeJSONError(w,400,"invalid discount payload");return}
@@ -98,7 +98,7 @@ func (h *Handler) AdminCreateDiscount(w http.ResponseWriter,r *http.Request){
 }
 
 func (h *Handler) AdminDisableDiscount(w http.ResponseWriter,r *http.Request){
- if !h.discountAdmin(w,r){return}
+ if !h.discountAdmin(w,r,"discounts_disable"){return}
  id,err:=uuid.Parse(chi.URLParam(r,"discountID"));if err!=nil {writeJSONError(w,400,"invalid discount ID");return}
  tag,err:=h.service.repository.db.Exec(r.Context(),"UPDATE discount_codes SET active=false WHERE id=$1",id)
  if err!=nil {writeJSONError(w,500,"database error");return}
@@ -107,7 +107,7 @@ func (h *Handler) AdminDisableDiscount(w http.ResponseWriter,r *http.Request){
 }
 
 func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
- if !h.discountAdmin(w,r){return}
+ if !h.discountAdmin(w,r,"discounts_email"){return}
  id,err:=uuid.Parse(chi.URLParam(r,"discountID"));if err!=nil {writeJSONError(w,400,"invalid discount ID");return}
  if h.discountMailer==nil {writeJSONError(w,503,"discount email delivery unavailable");return}
  var recipient,code,typ,currency string
@@ -154,7 +154,7 @@ func (h *Handler) AdminSendDiscountEmail(w http.ResponseWriter,r *http.Request){
 }
 
 func (h *Handler) AdminDiscountCustomers(w http.ResponseWriter,r *http.Request){
- if !h.discountAdmin(w,r){return}
+ if !h.discountAdmin(w,r,"discounts_create"){return}
  search:=strings.TrimSpace(r.URL.Query().Get("search"))
  if len(search)<2 || len(search)>200 {writeJSON(w,200,map[string]any{"users":[]any{}});return}
  rows,err:=h.service.repository.db.Query(r.Context(),`SELECT id,email,COALESCE(full_name,''),email_verified FROM users

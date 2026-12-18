@@ -4,6 +4,7 @@ import (
  "context"
  "encoding/json"
  "net/http/httptest"
+ "net/http"
  "strings"
  "backend/internal/requestcontext"
  "github.com/go-chi/chi/v5"
@@ -138,7 +139,7 @@ func testPublications(t *testing.T,ctx context.Context,s Store,actor uuid.UUID){
  a,b,c:=uuid.New(),uuid.New(),uuid.New()
  _,err=s.DB.Exec(ctx,"INSERT INTO users VALUES($1,true,'active'),($2,true,'active'),($3,false,'active')",a,b,c)
  if err!=nil{t.Fatal(err)}
- router:=chi.NewRouter();AdminHandler{Store:s}.Routes(router)
+ router:=chi.NewRouter();AdminHandler{Store:s}.Routes(router,func(...string)func(http.Handler)http.Handler{return func(next http.Handler)http.Handler{return next}})
  request:=func(method,path,body string,who uuid.UUID)*httptest.ResponseRecorder{
  req:=httptest.NewRequest(method,path,strings.NewReader(body)).WithContext(requestcontext.WithUserID(ctx,who))
  rec:=httptest.NewRecorder();router.ServeHTTP(rec,req);return rec

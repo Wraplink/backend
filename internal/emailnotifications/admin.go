@@ -86,21 +86,21 @@ func(h AdminHandler) Deliveries(w http.ResponseWriter,r *http.Request){
  if rows.Err()!=nil{fail(w,500,"could not read deliveries");return}
  respond(w,200,map[string]any{"deliveries":items})
 }
-func(h AdminHandler) Routes(r chi.Router){
+func(h AdminHandler) Routes(r chi.Router, guard func(...string) func(http.Handler) http.Handler){
  r.Get("/events",h.Events)
- r.Patch("/events/{code}",h.SetEvent)
+ r.With(guard("email_settings")).Patch("/events/{code}",h.SetEvent)
  r.Get("/marketing-settings",h.MarketingSettings)
- r.Put("/marketing-settings",h.SetMarketingSettings)
+ r.With(guard("email_settings")).Put("/marketing-settings",h.SetMarketingSettings)
  r.Get("/settings",h.Settings)
- r.Put("/settings",h.SetSettings)
+ r.With(guard("email_settings")).Put("/settings",h.SetSettings)
  r.Get("/statistics",h.Statistics)
  r.Get("/deliveries",h.Deliveries)
  r.Get("/audit",h.Audit)
- r.Post("/test",h.TestEmail)
- r.Post("/messages",h.PublishMessage)
+ r.With(guard("email_test")).Post("/test",h.TestEmail)
+ r.With(guard("email_message")).Post("/messages",h.PublishMessage)
  r.Get("/publications",h.ListPublications)
- r.Post("/publications",h.CreatePublication)
- r.Post("/publications/{id}/cancel",h.CancelPublication)
+ r.With(guard("email_publish")).Post("/publications",h.CreatePublication)
+ r.With(guard("email_publish")).Post("/publications/{id}/cancel",h.CancelPublication)
  r.Get("/publications/{id}",h.PublicationPreview)
- r.Post("/publications/{id}/confirm",h.ConfirmPublication)
+ r.With(guard("email_publish")).Post("/publications/{id}/confirm",h.ConfirmPublication)
 }

@@ -134,8 +134,8 @@ func NewRouter(
 	r.Get("/api/v1/plans/{code}", plansHandler.Get)
 	if emailAdmin != nil {
 		r.Route("/api/v1/admin/email-notifications", func(r chi.Router) {
-			r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionEmailNotifications))
-			emailAdmin.Routes(r)
+			r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware("email_view"))
+			emailAdmin.Routes(r, paymentsHandler.SectionMiddleware)
 		})
 	}
 	if emailAdmin != nil {
@@ -147,10 +147,10 @@ func NewRouter(
 	}
 	r.Route("/api/v1/admin/plans", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
-		r.Use(paymentsHandler.SectionMiddleware(payments.PermissionPlans))
-		r.Get("/", plansHandler.AdminList)
-		r.Put("/", plansHandler.AdminSave)
-		r.Delete("/{code}", plansHandler.AdminRetire)
+
+		r.With(paymentsHandler.SectionMiddleware("plans_view")).Get("/", plansHandler.AdminList)
+		r.With(paymentsHandler.SectionMiddleware("plans_save")).Put("/", plansHandler.AdminSave)
+		r.With(paymentsHandler.SectionMiddleware("plans_retire")).Delete("/{code}", plansHandler.AdminRetire)
 	})
 
 	if depositHandler.DevelopmentSettlementEnabled() {
@@ -207,79 +207,78 @@ func NewRouter(
 
 	r.Route("/api/v1/admin/dns/domains", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
-		r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
-		dnsDomainsHandler.Routes(r)
+		dnsDomainsHandler.Routes(r, paymentsHandler.SectionMiddleware)
 	})
 	r.Route("/api/v1/admin/network", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		monitor := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor))
-		manage := r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkManage))
+
 		if proxyHandler != nil {
-			monitor.Get("/proxy/nodes", proxyHandler.AdminNodes)
-			monitor.Get("/proxy/authorizations", proxyHandler.AdminIPAuthorizations)
-			manage.Put("/proxy/nodes/{nodeID}", proxyHandler.AdminUpdateNode)
-			manage.Delete("/proxy/authorizations/{authorizationID}", proxyHandler.AdminRevokeIP)
+			r.With(paymentsHandler.SectionMiddleware("proxy_view")).Get("/proxy/nodes", proxyHandler.AdminNodes)
+			r.With(paymentsHandler.SectionMiddleware("proxy_view")).Get("/proxy/authorizations", proxyHandler.AdminIPAuthorizations)
+			r.With(paymentsHandler.SectionMiddleware("proxy_update")).Put("/proxy/nodes/{nodeID}", proxyHandler.AdminUpdateNode)
+			r.With(paymentsHandler.SectionMiddleware("proxy_revoke")).Delete("/proxy/authorizations/{authorizationID}", proxyHandler.AdminRevokeIP)
 		}
 		if ledger != nil {
 			monitor.Get("/usage/holds", ledger.Holds)
-			manage.Post("/usage/reconcile", ledger.ReconcileUsage)
+			r.With(paymentsHandler.SectionMiddleware("usage_reconcile")).Post("/usage/reconcile", ledger.ReconcileUsage)
 		}
 
 		monitor.Get("/ip-reservations", entitlementHandler.AdminFindIPReservation)
-		manage.Get("/connection-lifecycle", dnsRegistryHandler.ConnectionLifecycle)
-		manage.Put("/connection-lifecycle", dnsRegistryHandler.ConnectionLifecycle)
-		manage.Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
+		r.With(paymentsHandler.SectionMiddleware("lifecycle_manage")).Get("/connection-lifecycle", dnsRegistryHandler.ConnectionLifecycle)
+		r.With(paymentsHandler.SectionMiddleware("lifecycle_manage")).Put("/connection-lifecycle", dnsRegistryHandler.ConnectionLifecycle)
+		r.With(paymentsHandler.SectionMiddleware("ip_release")).Delete("/ip-reservations/{reservationID}", entitlementHandler.AdminReleaseIPReservation)
 		monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
-		monitor.Get("/dns-queries", dnsRegistryHandler.AdminDNSQueries)
-		manage.Delete("/dns-queries", dnsRegistryHandler.AdminClearDNSQueries)
+		r.With(paymentsHandler.SectionMiddleware("dns_view")).Get("/dns-queries", dnsRegistryHandler.AdminDNSQueries)
+		r.With(paymentsHandler.SectionMiddleware("dns_clear")).Delete("/dns-queries", dnsRegistryHandler.AdminClearDNSQueries)
 		monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
 		if onlineHandler != nil {
 			online := onlineHandler
-			monitor.Get("/sessions", online.ListSessions)
-			manage.Post("/sessions/{sessionID}/disconnect", online.Disconnect)
-			manage.Get("/disconnect-commands/{commandID}", online.CommandStatus)
+			r.With(paymentsHandler.SectionMiddleware("sessions_view")).Get("/sessions", online.ListSessions)
+			r.With(paymentsHandler.SectionMiddleware("sessions_disconnect")).Post("/sessions/{sessionID}/disconnect", online.Disconnect)
+			r.With(paymentsHandler.SectionMiddleware("sessions_disconnect")).Get("/disconnect-commands/{commandID}", online.CommandStatus)
 		}
-		manage.Delete("/nodes/{type}/{id}", dnsRegistryHandler.AdminRemoveNode)
-		r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor, payments.PermissionDomainPolicies)).Get("/route-agent-ips", routeInventoryHandler.AdminInventory)
+		r.With(paymentsHandler.SectionMiddleware("nodes_delete")).Delete("/nodes/{type}/{id}", dnsRegistryHandler.AdminRemoveNode)
+		r.With(paymentsHandler.SectionMiddleware(payments.PermissionNetworkMonitor, "domains_view")).Get("/route-agent-ips", routeInventoryHandler.AdminInventory)
 		r.Group(func(r chi.Router) {
-			r.Use(paymentsHandler.SectionMiddleware(payments.PermissionDomainPolicies))
-			r.Get("/domains", dnsRegistryHandler.AdminPolicies)
-			r.Get("/content-protection", content.Status)
-			r.Put("/content-protection/settings", content.Change("settings"))
-			r.Put("/content-protection/source", content.Change("source"))
-			r.Post("/content-protection/sync", content.Change("sync"))
-			r.Post("/content-protection/rollback", content.Change("rollback"))
-			r.Get("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
-			r.Put("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
-			r.Put("/domains", dnsRegistryHandler.PutPolicy)
-			r.Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
+			r.With(paymentsHandler.SectionMiddleware("domains_view")).Get("/domains", dnsRegistryHandler.AdminPolicies)
+			r.With(paymentsHandler.SectionMiddleware("protection_view")).Get("/content-protection", content.Status)
+			r.With(paymentsHandler.SectionMiddleware("protection_manage")).Put("/content-protection/settings", content.Change("settings"))
+			r.With(paymentsHandler.SectionMiddleware("protection_manage")).Put("/content-protection/source", content.Change("source"))
+			r.With(paymentsHandler.SectionMiddleware("protection_manage")).Post("/content-protection/sync", content.Change("sync"))
+			r.With(paymentsHandler.SectionMiddleware("protection_manage")).Post("/content-protection/rollback", content.Change("rollback"))
+			r.With(paymentsHandler.SectionMiddleware("blocked_manage")).Get("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
+			r.With(paymentsHandler.SectionMiddleware("blocked_manage")).Put("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
+			r.With(paymentsHandler.SectionMiddleware("domains_save")).Put("/domains", dnsRegistryHandler.PutPolicy)
+			r.With(paymentsHandler.SectionMiddleware("domains_delete")).Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
 		})
 	})
 
 	r.Route("/api/v1/admin/starter-policies", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
-		r.Use(paymentsHandler.SectionMiddleware(payments.PermissionStarterPlans))
+
 		admin := subscriptionsHandler.AdminStarterPolicies()
-		r.Get("/", admin.List)
-		r.Post("/", admin.Create)
-		r.Patch("/{policyID}", admin.SetEnabled)
+		r.With(paymentsHandler.SectionMiddleware("starter_view")).Get("/", admin.List)
+		r.With(paymentsHandler.SectionMiddleware("starter_create")).Post("/", admin.Create)
+		r.With(paymentsHandler.SectionMiddleware("starter_update")).Patch("/{policyID}", admin.SetEnabled)
 	})
 
 	r.Route("/api/v1/admin/access", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		r.Get("/me", paymentsHandler.AdminCapabilities)
-  r.Get("/operations", paymentsHandler.Operations(func() time.Duration {return dnsRegistryHandler.HealthTTL()}))
-  r.Put("/operations/reads", paymentsHandler.ReadOperations)
+		r.Get("/operations", paymentsHandler.Operations(func() time.Duration { return dnsRegistryHandler.HealthTTL() }))
+		r.Put("/operations/reads", paymentsHandler.ReadOperations)
 		r.Get("/permissions", paymentsHandler.ListAdminPermissions)
 		r.Get("/users", paymentsHandler.AdminUsers)
 		r.Patch("/users/{userID}/status", paymentsHandler.AdminUpdateUserStatus)
 		r.Get("/orders", paymentsHandler.AdminOrders)
+		r.Put("/users/{userID}/permissions", paymentsHandler.UpdateAdminPermission)
 		r.Put("/users/{userID}/permissions/{permission}", paymentsHandler.UpdateAdminPermission)
 	})
 
-	contacts := r.With(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionContactMessages))
-	contacts.Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
-	contacts.Patch("/api/v1/admin/contact-messages/{id}/status", supportHandler.ContactStatus)
+	contacts := r.With(requireAuthMiddleware)
+	contacts.With(paymentsHandler.SectionMiddleware("contacts_view")).Get("/api/v1/admin/contact-messages", supportHandler.AdminContactMessages)
+	contacts.With(paymentsHandler.SectionMiddleware("contacts_update")).Patch("/api/v1/admin/contact-messages/{id}/status", supportHandler.ContactStatus)
 	r.Route("/api/v1/admin/payment-reviews", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 		r.Get("/discounts", paymentsHandler.AdminListDiscounts)
@@ -300,11 +299,11 @@ func NewRouter(
 	})
 
 	r.Route("/api/v1/admin/support", func(r chi.Router) {
-		r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionSupport))
-		r.Get("/tickets", supportHandler.AdminList)
-		r.Get("/tickets/{ticketID}", supportHandler.AdminDetail)
-		r.Post("/tickets/{ticketID}/messages", supportHandler.AdminMessage)
-		r.Patch("/tickets/{ticketID}/status", supportHandler.AdminStatus)
+		r.Use(requireAuthMiddleware)
+		r.With(paymentsHandler.SectionMiddleware("tickets_view")).Get("/tickets", supportHandler.AdminList)
+		r.With(paymentsHandler.SectionMiddleware("tickets_view")).Get("/tickets/{ticketID}", supportHandler.AdminDetail)
+		r.With(paymentsHandler.SectionMiddleware("tickets_reply")).Post("/tickets/{ticketID}/messages", supportHandler.AdminMessage)
+		r.With(paymentsHandler.SectionMiddleware("tickets_status")).Patch("/tickets/{ticketID}/status", supportHandler.AdminStatus)
 	})
 	r.Route("/api/v1/notifications", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
@@ -323,9 +322,9 @@ func NewRouter(
 		r.Patch("/tickets/{ticketID}/status", supportHandler.MyStatus)
 	})
 	r.Route("/api/v1/admin/auth/google", func(r chi.Router) {
-		r.Use(requireAuthMiddleware, paymentsHandler.SectionMiddleware(payments.PermissionAuthentication))
-		r.Get("/settings", googleHandler.AdminSettings)
-		r.Put("/settings", googleHandler.UpdateSettings)
+		r.Use(requireAuthMiddleware)
+		r.With(paymentsHandler.SectionMiddleware("auth_view")).Get("/settings", googleHandler.AdminSettings)
+		r.With(paymentsHandler.SectionMiddleware("auth_update")).Put("/settings", googleHandler.UpdateSettings)
 	})
 	r.Route("/api/v1/auth", func(r chi.Router) {
 		r.With(registrationRateLimitMiddleware, captchaMiddleware).Post("/register", registerHandler.Register)
