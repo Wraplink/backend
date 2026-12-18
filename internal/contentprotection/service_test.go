@@ -57,16 +57,18 @@ func TestLifecycle(t *testing.T) {
 	}
 	exec("CREATE SCHEMA " + schema)
 	defer db.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
-	migration := func(direction string) {
-		b, e := os.ReadFile("../../migrations/000131_content_protection." + direction + ".sql")
+	migration := func(name, direction string) {
+		b, e := os.ReadFile("../../migrations/" + name + "." + direction + ".sql")
 		if e != nil {
 			t.Fatal(e)
 		}
 		exec(string(b))
 	}
-	migration("up")
-	migration("down")
-	migration("up")
+	for _, name := range []string{"000131_content_protection", "000136_social"} {
+		migration(name, "up")
+		migration(name, "down")
+		migration(name, "up")
+	}
 	sources, e := ParseSources(`{"fixture":"https://list.example.test/feed"}`)
 	if e != nil {
 		t.Fatal(e)
@@ -87,6 +89,14 @@ func TestLifecycle(t *testing.T) {
 		return w.Body.String()
 	}
 	call(s.Node, "/unauthorized", "", 401)
+	call(s.Ack, "/", `{"schema":1,"kind":"proxy","id":"fixture","generation":1,"blocked":2,"social":{"proxy:telegram":2}}`, 204)
+	var report struct {
+		Nodes []struct{ Social map[string]int64 }
+	}
+	if json.Unmarshal([]byte(call(s.Status, "/", "", 200)), &report) != nil || len(report.Nodes) != 1 || report.Nodes[0].Social["proxy:telegram"] != 2 {
+		t.Fatal(report)
+	}
+	call(s.Change("settings"), "/", `{"generation":1,"settings":{"enabled":true,"modes":{"proxy":{"social":["linkedin"]}}}}`, 400)
 	if !strings.Contains(call(s.Node, "/", "", 200), "false") {
 		t.Fatal("enabled")
 	}
@@ -109,7 +119,7 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 	sync("a.test\nb.test")
-	call(s.Change("settings"), "/", `{"generation":3,"settings":{"enabled":true,"modes":{"proxy":{"adult":true}}}}`, 200)
+	call(s.Change("settings"), "/", `{"generation":3,"settings":{"enabled":true,"modes":{"proxy":{"social":["telegram"],"adult":true}}}}`, 200)
 	for _, bad := range []string{"", "x..test", "a.test\nb.test\nc.test\nd.test\ne.test", "304"} {
 		sync(bad)
 		if call(s.Node, "/?artifact=1", "", 200) != "a.test\nb.test\n" {
