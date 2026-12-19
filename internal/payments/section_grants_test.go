@@ -1,6 +1,12 @@
 package payments
 
 import (
+	"backend/internal/auth"
+	"backend/internal/config"
+	"backend/internal/password"
+	"net"
+	"time"
+
 	"backend/internal/requestcontext"
 	"context"
 	"github.com/go-chi/chi/v5"
@@ -79,6 +85,7 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	router.Put("/{userID}/{permission}", h.UpdateAdminPermission)
 	router.Put("/{userID}", h.UpdateAdminPermission)
 	router.Get("/list", h.ListAdminPermissions)
+	router.Get("/me", h.AdminCapabilities)
 	router.Get("/discounts", h.AdminListDiscounts)
 	router.Get("/receipts", h.PendingReceipts)
 	router.Post("/decision", h.ReviewReceipt)
@@ -94,6 +101,7 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	}
 	path := "/" + user.String() + "/tickets_reply"
 	exec("INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'tickets_view')")
+	check("GET", "/list?scope=eligible", 403)
 	check("POST", "/reply", 403)
 	check("PUT", path, 403)
 	exec("INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'tickets_reply')")
@@ -118,6 +126,22 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 		db.Exec(ctx, "DELETE FROM admin_permission_events WHERE target_id=$1", target)
 		db.Exec(ctx, "DELETE FROM users WHERE id=$1", target)
 	}()
+	directory := func(scope, search string, want bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/list?scope="+scope+"&search="+search+"&limit=10&page=1", nil).WithContext(requestcontext.WithUserID(ctx, user))
+		router.ServeHTTP(w, req)
+		if w.Code != 200 || strings.Contains(w.Body.String(), target.String()) != want || strings.Contains(w.Body.String(), user.String()) {
+			t.Fatalf("directory %s: %d %s", scope, w.Code, w.Body.String())
+		}
+	}
+	directory("eligible", target.String(), true)
+	directory("admins", target.String(), false)
+	directory("eligible", user.String(), false)
+	check("GET", "/list?scope=eligible&page=0", 400)
+	check("GET", "/list?scope=bogus", 400)
+	body = `{"expected":[],"assigned":["plans_view"]}`
+	check("PUT", "/"+user.String(), 403)
 	check("GET", "/list?userId="+target.String(), 200)
 	path = "/" + target.String()
 	body = `{"expected":[],"assigned":["access"]}`
@@ -129,6 +153,53 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	body = `{"expected":[],"assigned":["tickets_reply","plans_view"]}`
 	check("PUT", path, 204)
 	check("PUT", path, 409)
+	directory("eligible", target.String(), false)
+	directory("admins", target.String(), true)
+	secret := uuid.NewString()
+	hash, err := password.Hash(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, "INSERT INTO user_credentials(user_id,password_hash) VALUES($1,$2)", target, hash); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Security: config.SecurityConfig{JWTSecret: uuid.NewString(), AccessTokenTTL: time.Minute, RefreshTokenTTL: time.Hour}}
+	tokens := auth.NewTokenService(cfg)
+	sessions := auth.NewSessionService(db)
+	login := auth.NewLoginService(auth.NewLoginRepository(db), tokens, sessions, cfg.Security)
+	session, err := login.Login(ctx, auth.LoginRequest{Email: target.String() + "@example.invalid", Password: secret, IPAddress: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticated := auth.NewAuthMiddleware(tokens, sessions).Middleware(router)
+	asStaff := func(method, path string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+		authenticated.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	asStaff("POST", "/reply", 204)
+	asStaff("GET", "/list?scope=eligible", 403)
+	asStaff("POST", "/decision", 403)
+	me := asStaff("GET", "/me", 200)
+	if !strings.Contains(me, "tickets_view") || strings.Contains(me, "plans_save") {
+		t.Fatal(me)
+	}
 	body = `{"expected":["plans_view","tickets_reply"],"assigned":[]}`
 	check("PUT", path, 204)
+	asStaff("POST", "/reply", 403)
+	if strings.Contains(asStaff("GET", "/me", 200), "dashboard_view") {
+		t.Fatal("revoked session still has dashboard access")
+	}
+	directory("eligible", target.String(), true)
+	var count int
+	if err = db.QueryRow(ctx, "SELECT count(*) FROM admin_permission_events WHERE actor_id=$1 AND target_id=$2", user, target).Scan(&count); err != nil || count != 4 {
+		t.Fatalf("events %d %v", count, err)
+	}
+
 }

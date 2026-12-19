@@ -17,7 +17,7 @@ The example UUID is a placeholder and will fail unless it matches a real user.
 
 ## Staff permissions
 
-Open **Admin → Permissions** as an access administrator. Copy the staff account’s UUID from **Admin → Users**, enter it in the grant form, then choose a permission. Staff can hold several grants. The permissions page lists explicit grants and lets you revoke each one.
+Open **Admin → Permissions** as an access administrator. Use **Add Administrator** to search active verified users by email, login name or full name. Select the account and confirm its first grants. Search the administrator table to edit assignments or revoke access. See [the directory contract](admin-rbac.md#administrator-directory).
 
 - **Payment reviews** covers order and wallet receipts. **Payment methods** controls destination cards and payment settings. **Discounts** is independent.
 - **Plans** and **Starter plans** control their respective catalogs.
