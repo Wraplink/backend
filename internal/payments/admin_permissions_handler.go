@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 func (h *Handler) requireAccessAdmin(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -170,15 +172,40 @@ func (h *Handler) ListAdminPermissions(w http.ResponseWriter, r *http.Request) {
 		}
 		target = &id
 	}
-	rows, err := h.service.repository.db.Query(r.Context(), `SELECT u.id,u.email,
+	q := r.URL.Query()
+	scope := q.Get("scope")
+	search := strings.TrimSpace(q.Get("search"))
+	limit, offset := 500, 0
+	if scope != "" {
+		if target != nil || (scope != "admins" && scope != "eligible") || len([]rune(search)) > 254 {
+			writeJSONError(w, 400, "invalid directory filter")
+			return
+		}
+		page := 1
+		if q.Has("page") {
+			n, err := strconv.ParseInt(q.Get("page"), 10, 32)
+			if err != nil || n < 1 {
+				writeJSONError(w, 400, "invalid page")
+				return
+			}
+			page = int(n)
+		}
+		limit = adminPageLimit(r)
+		offset = (page - 1) * limit
+	}
+	rows, err := h.service.repository.db.Query(r.Context(), `SELECT u.id,u.email,u.full_name,
  EXISTS(SELECT 1 FROM payment_review_admins p WHERE p.user_id=u.id),
  EXISTS(SELECT 1 FROM discount_admins d WHERE d.user_id=u.id),
  ARRAY(SELECT permission FROM admin_section_permissions a WHERE a.user_id=u.id ORDER BY permission)
  FROM users u WHERE u.account_status <> 'deleted' AND NOT EXISTS (SELECT FROM access_admins a WHERE a.user_id=u.id)
- AND ($1::uuid=u.id OR ($1 IS NULL AND (EXISTS(SELECT 1 FROM payment_review_admins p WHERE p.user_id=u.id)
+ AND ($1::uuid=u.id OR ($1 IS NULL AND (
+ EXISTS(SELECT 1 FROM payment_review_admins p WHERE p.user_id=u.id)
  OR EXISTS(SELECT 1 FROM discount_admins d WHERE d.user_id=u.id)
  OR EXISTS(SELECT 1 FROM admin_section_permissions a WHERE a.user_id=u.id)
- ))) ORDER BY u.email LIMIT 500`, target)
+ ) <> $2::boolean))
+ AND (NOT $2 OR (u.account_status='active' AND u.email_verified))
+ AND ($3::text='' OR strpos(lower(u.email),lower($3))>0 OR strpos(lower(u.full_name),lower($3))>0)
+ ORDER BY u.email,u.id LIMIT $4 OFFSET $5`, target, scope == "eligible", search, limit+1, offset)
 	if err != nil {
 		writeJSONError(w, 500, "database error")
 		return
@@ -187,20 +214,20 @@ func (h *Handler) ListAdminPermissions(w http.ResponseWriter, r *http.Request) {
 	result := make([]map[string]any, 0)
 	for rows.Next() {
 		var id uuid.UUID
-		var email string
+		var email, name string
 		var reviewer, discount bool
 		var sections []string
-		if err = rows.Scan(&id, &email, &reviewer, &discount, &sections); err != nil {
+		if err = rows.Scan(&id, &email, &name, &reviewer, &discount, &sections); err != nil {
 			writeJSONError(w, 500, "database error")
 			return
 		}
-		result = append(result, map[string]any{"userId": id, "email": email, "paymentReview": reviewer, "discountAdmin": discount, "sections": sections})
+		result = append(result, map[string]any{"userId": id, "email": email, "name": name, "paymentReview": reviewer, "discountAdmin": discount, "sections": sections})
 	}
 	if rows.Err() != nil {
 		writeJSONError(w, 500, "database error")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"users": result})
+	writeJSON(w, 200, map[string]any{"users": result[:min(limit, len(result))], "hasMore": len(result) > limit})
 }
 
 func (h *Handler) UpdateAdminPermission(w http.ResponseWriter, r *http.Request) {

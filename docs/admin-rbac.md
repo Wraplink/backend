@@ -42,3 +42,9 @@ Actions include their own view unless stated otherwise. A bundle in the last col
 Internal node routes, customer preferences and personal ticket endpoints retain their separate authentication and ownership checks. They are outside the staff catalog. No existing direct key was removed. In particular, overlapping section and action permissions are intentional for legacy accounts.
 
 Run `go test ./...` with TEST_DATABASE_URL pointing to a disposable migrated PostgreSQL database. The payments suite replays migration 137 against temporary table copies, exercises live grants and revocation, and checks stale updates, role scope and protected accounts.
+
+## Administrator directory
+
+Access administrators use GET /api/v1/admin/access/permissions with scope=admins or scope=eligible, optional search, page (one-based), and limit (default 50, maximum 100). The response contains users, including name and direct assignments, and hasMore. Matching is literal and case-insensitive across full name and email, including the login name before @. Users have no separate username column. Proxy credentials are unrelated. Only active, verified users without grants are eligible. Both lists exclude deleted and protected accounts, including the caller. Existing userId lookup and unpaged requests remain supported.
+
+Deploy this backend before the web directory. No schema change is needed. Roll back the web client first. Promotion, edits and revocation use the same audited PUT with expected and assigned arrays. An empty assigned array removes all delegated access. Never insert an access_admins record for ordinary promotion. Access is recalculated from grants on authenticated requests.
