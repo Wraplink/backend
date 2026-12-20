@@ -73,3 +73,9 @@ For Full Route, assign a dedicated IPv6 edge address to an IPv6 origin. Before t
 ## Shared allocation multi-controller smoke test
 
 In a disposable shared-mode deployment with migration 000104 applied, configure two registered DNS controllers with backend agent snapshots enabled. From an entitled client, query the same managed SNI and Full Route domains against each controller. Compare eligible address sets, restart one controller without restarting the edge, then verify recovery. Withdraw the policy and verify neither controller returns the withdrawn allocation. Test unauthorized clients and backend outage beyond the 15-second snapshot freshness window. See [shared allocation operations](shared-allocations.md).
+
+## Gaming strategy
+
+The singleton network_domain_policy_revision.gaming_dns_strategy defaults to selective. Migration 138 adds a constrained text column without changing policy or assignment rows. The admin domains GET (domains_view) and authenticated internal domains GET include gaming_dns_strategy. PUT /api/v1/admin/network/gaming-dns-strategy (domains_save) accepts only {"strategy":"selective"} or {"strategy":"hijack_all"} and increments the revision atomically. Changes take effect after controller sync and agent heartbeat. No environment override exists.
+
+Apply migration, backend, drained edge agents, DNS Control and Web in that order. Verify the revision across nodes before serving. Older controllers retain the previous behavior. Older agents ignore the dynamic gate. To roll back, drain incompatible versions, restore Selective and downgrade Web before backend. Leave the column until no upgraded readers remain. Preserve agent journals and open reservations. Follow DNS Control docs/gaming-strategy.md for cache, protocol and physical PS5 checks.

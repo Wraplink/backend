@@ -16,7 +16,7 @@ var (
 	ErrInvalidConnectionMode = errors.New("invalid connection mode")
 )
 
-// ConnectionMode selects automatic gaming routing or selective developer routing.
+// ConnectionMode selects a client mode. Gaming fallback is a separate domain policy setting.
 type ConnectionMode string
 
 const (

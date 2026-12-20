@@ -250,6 +250,7 @@ func NewRouter(
 			r.With(paymentsHandler.SectionMiddleware("blocked_manage")).Get("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
 			r.With(paymentsHandler.SectionMiddleware("blocked_manage")).Put("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
 			r.With(paymentsHandler.SectionMiddleware("domains_save")).Put("/domains", dnsRegistryHandler.PutPolicy)
+			r.With(paymentsHandler.SectionMiddleware("domains_save")).Put("/gaming-dns-strategy", dnsRegistryHandler.PutGamingStrategy)
 			r.With(paymentsHandler.SectionMiddleware("domains_delete")).Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
 		})
 	})
