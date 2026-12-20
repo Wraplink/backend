@@ -1,0 +1,1 @@
+ALTER TABLE network_domain_policy_revision DROP COLUMN gaming_dns_strategy;

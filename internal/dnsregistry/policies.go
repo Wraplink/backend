@@ -128,9 +128,9 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
   policies=append(policies,p)
  }
  if rows.Err()!=nil {writeJSONError(w,500,"cannot read domain policies");return}
- var revision int64
- if err:=h.db.QueryRow(r.Context(),"SELECT revision FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
-	response := map[string]any{"revision": revision, "domains": policies, "total": total, "page": page, "pageSize": pageSize}
+ var revision int64; var strategy string
+ if err:=h.db.QueryRow(r.Context(),"SELECT revision,gaming_dns_strategy FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision,&strategy);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
+	response := map[string]any{"gaming_dns_strategy":strategy, "revision": revision, "domains": policies, "total": total, "page": page, "pageSize": pageSize}
 	if !paginate {
 		blocks, err := h.db.Query(r.Context(), `SELECT domain,connection_modes FROM dns_managed_domains
    WHERE enabled AND mode='BLOCK' ORDER BY domain`)
