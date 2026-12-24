@@ -21,3 +21,7 @@ financial_report covers linked captures only. Group sales, customer fees, tax an
 Migration 143 extends both permission constraints. No existing grants expand to new finance permissions. Currency managers and rate managers inherit currency read access only. Tax, fee and report grants are independent. Rollback fails closed if grants or audit events use new values. Retain the schema in that case.
 
 Delegation of these six grants requires both access administration and payment review authority. Neither role alone implies any of the new grants.
+
+## HTTP contract
+
+Authenticated GET and PUT /api/v1/admin/finance/{resource} use the existing section grants. GET returns a JSON array, PUT accepts one record of string fields and returns 204. Resources are currencies, rates, methods, prices, tax and fees. Monetary integers and decimal rates travel as strings. Empty optional dates are open ended. Tax and fees append versions. Rates are manual, expressed in target units per base major unit. PUT /rates accepts {"base":"USD","currency":"EUR","rate":"0.92","effective":"2026-01-01T00:00:00Z","hours":"48"}. No external provider is contacted. GET /api/v1/finance/catalog returns eligible card prices and display metadata. POST /api/v1/me/checkout/finance accepts plan codes, preferred currency and discount code only. Bind the returned quote to the authenticated customer and send its id in the receipt form as quoteId. Stale or mismatched quotes return 409.

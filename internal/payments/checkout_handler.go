@@ -80,6 +80,7 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
  if contentType!="image/jpeg" && contentType!="image/png" && contentType!="image/webp" && contentType!="application/pdf" {writeJSONError(w,400,"unsupported receipt type");return}
  // Lock the subscription to serialize submissions and prevent post-payment receipts.
  tx,err:=h.service.repository.db.Begin(r.Context());if err!=nil {writeJSONError(w,500,"database error");return};defer tx.Rollback(r.Context())
+ if bindCard(r,tx,userID,[]uuid.UUID{id})!=nil {writeJSONError(w,409,"refresh payment quote");return}
  var price int64;var currency string
  err=tx.QueryRow(r.Context(),"SELECT price_minor,currency FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND status='pending_payment' FOR UPDATE",id,userID).Scan(&price,&currency)
  if err!=nil {writeJSONError(w,409,"subscription is not pending");return}
@@ -98,9 +99,13 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
   if typ=="percent" {reduction=percentageDiscount(price,value)} else if dc==currency {reduction=value} else {writeJSONError(w,400,"discount currency mismatch");return}
   if reduction>price {reduction=price};discountID=&did
  }
+ payable:=price-reduction
+ if r.FormValue("quoteId")!="" {
+  if tx.QueryRow(r.Context(),"SELECT total_minor FROM financial_attempt WHERE subscription_id=$1 AND amount_minor=$2",id,payable).Scan(&payable)!=nil{writeJSONError(w,409,"discount changed");return}
+ }
  var receiptID uuid.UUID
  err=tx.QueryRow(r.Context(),`INSERT INTO card_transfer_receipts(user_id,subscription_id,filename,content_type,receipt_bytes,discount_id,discount_minor,payable_minor,payment_card_id)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,userID,id,header.Filename,contentType,b,discountID,reduction,price-reduction,cardID).Scan(&receiptID)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,userID,id,header.Filename,contentType,b,discountID,reduction,payable,cardID).Scan(&receiptID)
  if err!=nil {writeJSONError(w,409,"receipt already submitted or could not be saved");return}
  if discountID!=nil {
   _,err=tx.Exec(r.Context(),"UPDATE discount_codes SET redemptions=redemptions+1 WHERE id=$1",*discountID);if err!=nil {writeJSONError(w,500,"database error");return}
@@ -110,7 +115,7 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
  if _,err=emailnotifications.EnqueueTx(r.Context(),tx,userID,"PAYMENT_PENDING_REVIEW","receipt:"+receiptID.String(),map[string]any{"receiptId":receiptID});err!=nil{writeJSONError(w,500,"could not queue receipt email");return}
  }
  if err=tx.Commit(r.Context());err!=nil {writeJSONError(w,500,"database error");return}
- writeJSON(w,http.StatusCreated,map[string]any{"id":receiptID,"status":"pending_review","discountMinor":reduction,"payableMinor":price-reduction,"currency":currency})
+ writeJSON(w,http.StatusCreated,map[string]any{"id":receiptID,"status":"pending_review","discountMinor":reduction,"payableMinor":payable,"currency":currency})
 }
 
 // This endpoint returns receipt metadata only; never expose stored receipt bytes.
@@ -143,10 +148,13 @@ func discountAvailableToUser(assigned *uuid.UUID,userID uuid.UUID) bool {
 // BasketDiscountQuote validates a single catalog plan without creating an order.
 func (h *Handler) BasketDiscountQuote(w http.ResponseWriter,r *http.Request){
  userID,ok:=requestcontext.UserID(r.Context());if !ok {writeJSONError(w,401,"authentication required");return}
- var body struct{PlanCode string `json:"planCode"`;Code string `json:"code"`}
+ var body struct{Currency string `json:"currency"`;PlanCode string `json:"planCode"`;Code string `json:"code"`}
  if json.NewDecoder(http.MaxBytesReader(w,r.Body,4096)).Decode(&body)!=nil || strings.TrimSpace(body.Code)=="" {writeJSONError(w,400,"invalid request");return}
  var amount int64;var currency string
  if err:=h.service.repository.db.QueryRow(r.Context(),"SELECT price_minor,currency FROM plans WHERE code=$1 AND active AND archived_at IS NULL AND (publish_at IS NULL OR publish_at<=now())",body.PlanCode).Scan(&amount,&currency);err!=nil {writeJSONError(w,400,"plan unavailable");return}
+ if body.Currency!="" {
+  if h.service.repository.db.QueryRow(r.Context(),"SELECT v.amount_minor,v.currency FROM financial_plan_prices v JOIN plans p ON p.id=v.plan_id WHERE p.code=$1 AND v.currency=$2 AND v.method='card'",body.PlanCode,body.Currency).Scan(&amount,&currency)!=nil{writeJSONError(w,409,"price unavailable");return}
+ }
  q,err:=h.quoteDiscountAmount(r,userID,amount,currency,body.Code);if err!=nil {writeJSONError(w,400,"invalid or unavailable discount");return}
  writeJSON(w,200,q)
 }

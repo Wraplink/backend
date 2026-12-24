@@ -17,7 +17,7 @@ SELECT jsonb_build_object(
  'activations',(SELECT coalesce(jsonb_object_agg(day,n),'{}') FROM (SELECT (activated_at AT TIME ZONE 'Asia/Tehran')::date AS day,count(*) n FROM user_subscriptions WHERE activated_at >=$1 AND activated_at<$2 GROUP BY 1) d)
  ) FROM user_subscriptions`},
 	"revenue": {PermissionOrders, `WITH daily AS (
- SELECT currency,(completed_at AT TIME ZONE 'Asia/Tehran')::date AS day,completed_at >=$1::timestamptz current_period,sum(amount_minor) amount,max(completed_at) latest
+ SELECT currency,(completed_at AT TIME ZONE 'Asia/Tehran')::date AS day,completed_at >=$1::timestamptz current_period,sum(coalesce((SELECT a.total_minor-a.tax_minor-a.customer_fee FROM financial_capture c JOIN financial_attempt a ON a.id=c.attempt_id WHERE c.payment_id=payments.id),amount_minor)) amount,max(completed_at) latest
  FROM payments WHERE subscription_id IS NOT NULL AND status='succeeded' AND completed_at >= $1::timestamptz-($2::timestamptz-$1::timestamptz) AND completed_at<$2 GROUP BY 1,2,3)
  SELECT coalesce(jsonb_agg(r),'[]') FROM (SELECT currency,max(latest) latest,
  coalesce(sum(amount) FILTER(WHERE current_period),0)::text total,

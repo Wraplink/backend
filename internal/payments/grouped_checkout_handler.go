@@ -28,6 +28,7 @@ func (h *Handler) SubmitGroupedCardReceipt(w http.ResponseWriter,r *http.Request
  seen:=map[uuid.UUID]bool{}
  for _,id:=range ids{if id==uuid.Nil||seen[id]{writeJSONError(w,400,"duplicate or invalid subscription");return};seen[id]=true}
  tx,err:=h.service.repository.db.Begin(r.Context());if err!=nil{writeJSONError(w,500,"database error");return};defer tx.Rollback(r.Context())
+ if bindCard(r,tx,userID,ids)!=nil {writeJSONError(w,409,"refresh payment quote");return}
  var active bool
  if tx.QueryRow(r.Context(),"SELECT active FROM payment_cards WHERE id=$1",cardID).Scan(&active)!=nil||!active{writeJSONError(w,400,"destination card unavailable");return}
  // Lock in stable order to avoid deadlocks during concurrent submissions.
@@ -36,7 +37,7 @@ func (h *Handler) SubmitGroupedCardReceipt(w http.ResponseWriter,r *http.Request
  var total int64;var currency string
  for _,id:=range ordered{
   var amount int64;var cur string
-  err=tx.QueryRow(r.Context(),`SELECT price_minor,currency FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND status='pending_payment' FOR UPDATE`,id,userID).Scan(&amount,&cur)
+  err=tx.QueryRow(r.Context(),`SELECT coalesce((SELECT total_minor FROM financial_attempt WHERE subscription_id=$1),price_minor),currency FROM user_subscriptions WHERE id=$1 AND user_id=$2 AND status='pending_payment' FOR UPDATE`,id,userID).Scan(&amount,&cur)
   if err!=nil{writeJSONError(w,409,"one or more orders are not pending");return}
   if requirePayablePlan(r.Context(),tx,id)!=nil{writeJSONError(w,409,"one or more plans are disabled or unpublished");return}
   var hasReceipt bool
@@ -49,7 +50,7 @@ func (h *Handler) SubmitGroupedCardReceipt(w http.ResponseWriter,r *http.Request
  groupID:=uuid.New()
  for _,id:=range ids{
   var amount int64
-  if tx.QueryRow(r.Context(),"SELECT price_minor FROM user_subscriptions WHERE id=$1",id).Scan(&amount)!=nil{writeJSONError(w,500,"database error");return}
+  if tx.QueryRow(r.Context(),"SELECT coalesce((SELECT total_minor FROM financial_attempt WHERE subscription_id=$1),price_minor) FROM user_subscriptions WHERE id=$1",id).Scan(&amount)!=nil{writeJSONError(w,500,"database error");return}
   _,err=tx.Exec(r.Context(),`INSERT INTO card_transfer_receipts(user_id,subscription_id,filename,content_type,receipt_bytes,payable_minor,payment_card_id,payment_group_id)
   VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,userID,id,header.Filename,typ,b,amount,cardID,groupID)
   if err!=nil{writeJSONError(w,409,"could not save grouped receipt");return}
