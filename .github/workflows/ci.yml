@@ -45,6 +45,8 @@ jobs:
 
       - name: Apply PostgreSQL migrations
         run: $(go env GOPATH)/bin/migrate -path migrations -database "$TEST_DATABASE_URL" up
+      - name: Verify financial rules and payment records
+        run: psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/financial-test.sql
 
       - name: Verify notification permission migration rollback and reapply
         run: |
