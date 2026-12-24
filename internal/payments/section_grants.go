@@ -41,6 +41,8 @@ var implies = map[string][]string{
 	"proxy_update":        {"proxy_view"},
 	"proxy_revoke":        {"proxy_view"},
 	"protection_manage":   {"protection_view"},
+	"currencies_manage":   {"currencies_view"},
+	"rates_manage":        {"currencies_view"},
 	"methods_update":      {"methods_view"},
 	"cards_create":        {"methods_view"},
 	"cards_update":        {"methods_view"},

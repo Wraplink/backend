@@ -28,7 +28,7 @@ func TestGrantBoundaries(t *testing.T) {
 			}
 		}
 	}
-	for _, pair := range [][2]string{{"proxy_view", "sessions_view"}, {"tickets_view", "tickets_reply"}, {"network_monitor", "proxy_update"}, {"plans_save", "plans_retire"}, {"email_settings", "email_publish"}, {"dashboard_view", "users"}} {
+	for _, pair := range [][2]string{{"rates_manage", "currencies_manage"}, {"payment_methods", "fees_manage"}, {"currencies_view", "rates_manage"}, {"tax_manage", "financial_reports_view"}, {"proxy_view", "sessions_view"}, {"tickets_view", "tickets_reply"}, {"network_monitor", "proxy_update"}, {"plans_save", "plans_retire"}, {"email_settings", "email_publish"}, {"dashboard_view", "users"}} {
 		if slices.Contains(grantSources([]string{pair[1]}), pair[0]) {
 			t.Error(pair)
 		}
@@ -55,8 +55,11 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, direction := range []string{"up", "up", "down", "up"} {
-		sql, err := os.ReadFile("../../migrations/000137_admin_actions." + direction + ".sql")
+	for _, migration := range []string{
+		"000137_admin_actions.up", "000137_admin_actions.up", "000137_admin_actions.down", "000137_admin_actions.up",
+		"000143_financial_permissions.up", "000143_financial_permissions.up", "000143_financial_permissions.down", "000143_financial_permissions.up",
+	} {
+		sql, err := os.ReadFile("../../migrations/" + migration + ".sql")
 		if err != nil {
 			t.Fatal(err)
 		}

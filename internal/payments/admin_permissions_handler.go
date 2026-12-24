@@ -64,6 +64,7 @@ var sectionPermissions = []string{
 	PermissionContactMessages, "contacts_view", "contacts_update",
 	"mail_center", "mail_manage", "mail_delete",
 	PermissionEmailNotifications, "email_view", "email_settings", "email_test", "email_publish", "email_message",
+	"currencies_view", "currencies_manage", "rates_manage", "tax_manage", "fees_manage", "financial_reports_view",
 	PermissionPaymentMethods, "methods_view", "methods_update", "cards_create", "cards_update",
 	"discounts_view", "discounts_create", "discounts_disable", "discounts_email",
 }
