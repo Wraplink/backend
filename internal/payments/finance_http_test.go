@@ -7,7 +7,6 @@ import (
  "encoding/json"
  "fmt"
  "mime/multipart"
- "net/http"
  "net/http/httptest"
  "os"
  "strings"
