@@ -122,13 +122,18 @@ func (h *Handler) SubmitCardReceipt(w http.ResponseWriter,r *http.Request) {
 func (h *Handler) CardReceipt(w http.ResponseWriter,r *http.Request) {
  userID,ok:=requestcontext.UserID(r.Context());if !ok {writeJSONError(w,401,"authentication required");return}
  id,err:=uuid.Parse(chi.URLParam(r,"subscriptionID"));if err!=nil {writeJSONError(w,400,"invalid subscription");return}
- var receiptID uuid.UUID;var status,currency string;var discount,payable int64
- err=h.service.repository.db.QueryRow(r.Context(),`SELECT c.id,c.status,s.currency,c.discount_minor,c.payable_minor
+ var receiptID uuid.UUID;var status,currency string;var discount,payable int64;var financial json.RawMessage
+ err=h.service.repository.db.QueryRow(r.Context(),`SELECT c.id,c.status,s.currency,c.discount_minor,c.payable_minor,
+ (SELECT jsonb_build_object('amount',a.amount_minor::text,'tax',a.tax_minor::text,'fee',a.customer_fee::text,
+ 'total',a.total_minor::text,'decimals',fc.decimals,'inclusive',coalesce(t.inclusive,false),
+ 'refund',coalesce((SELECT sum(amount_minor) FROM financial_refund WHERE attempt_id=a.id),0)::text)
+ FROM financial_attempt a JOIN financial_currency fc ON fc.code=a.currency LEFT JOIN financial_tax t ON t.version=a.tax_version
+ WHERE a.subscription_id=s.id AND a.quote_id IS NOT NULL)
  FROM card_transfer_receipts c JOIN user_subscriptions s ON s.id=c.subscription_id
- WHERE c.subscription_id=$1 AND c.user_id=$2`,id,userID).Scan(&receiptID,&status,&currency,&discount,&payable)
+ WHERE c.subscription_id=$1 AND c.user_id=$2`,id,userID).Scan(&receiptID,&status,&currency,&discount,&payable,&financial)
  if errors.Is(err,pgx.ErrNoRows) {writeJSONError(w,404,"receipt not found");return}
  if err!=nil {writeJSONError(w,500,"database error");return}
- writeJSON(w,200,map[string]any{"id":receiptID,"status":status,"currency":currency,"discountMinor":discount,"payableMinor":payable})
+ writeJSON(w,200,map[string]any{"id":receiptID,"financial":financial,"status":status,"currency":currency,"discountMinor":discount,"payableMinor":payable})
 }
 
 // percentageDiscount avoids int64 overflow when computing basis-point discounts.
