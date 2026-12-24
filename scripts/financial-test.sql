@@ -62,10 +62,59 @@ BEGIN
  UPDATE payments SET amount_minor=100 WHERE id=pay;
  INSERT INTO financial_capture VALUES(a,pay,'one');
  BEGIN INSERT INTO financial_capture VALUES(a,pay,'one'); ASSERT false; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN UPDATE payments SET amount_minor=77 WHERE id=pay; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ BEGIN UPDATE user_subscriptions SET currency='USD' WHERE id=s; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ INSERT INTO financial_settlement VALUES(a,'bank-01','USD',3,1,2);
+ BEGIN INSERT INTO financial_settlement VALUES(a,'bank-02','USD',3,1,2); ASSERT false; EXCEPTION WHEN unique_violation THEN NULL; END;
+ ASSERT (SELECT settlement_currency='USD' AND settlement_minor=3 AND provider_fee_minor=1 AND conversion_fee_minor=2 FROM financial_report WHERE id=a);
  INSERT INTO financial_refund VALUES(a,'part','IRR',40);
+ BEGIN INSERT INTO financial_refund VALUES(a,'PART','IRR',40); ASSERT false; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN INSERT INTO financial_refund VALUES(a,'wrong','USD',1); ASSERT false; EXCEPTION WHEN no_data_found THEN NULL; END;
  BEGIN INSERT INTO financial_refund VALUES(a,'excess','IRR',61); ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
  INSERT INTO financial_refund VALUES(a,'rest','IRR',60);
  ASSERT (SELECT refund_minor=100 AND sales_before_refunds=100 FROM financial_report WHERE id=a);
  BEGIN UPDATE financial_attempt SET amount_minor=1 WHERE id=a; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+END $$;
+ROLLBACK;
+BEGIN;
+DO $$
+DECLARE u uuid; p uuid; s uuid; card uuid; q uuid; expired uuid; receipt uuid; pay uuid; snapshot jsonb;
+BEGIN
+ INSERT INTO users(email,full_name) VALUES(gen_random_uuid()::text||'@example.test','Quote test') RETURNING id INTO u;
+ INSERT INTO plans(code,name,price_minor,currency,duration_days,data_limit_bytes) VALUES ('finance_quote','test',200,'USD',1,1) RETURNING id INTO p;
+ INSERT INTO user_subscriptions(user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes)
+ VALUES(u,p,'finance_quote','test',200,'USD',1,1) RETURNING id INTO s;
+ INSERT INTO payment_cards(card_number,cardholder_name,bank_name) VALUES('0000000000000001','Test','Test') RETURNING id INTO card;
+ UPDATE financial_currency SET enabled=true,is_default=code='USD',is_base=code='USD' WHERE code IN ('USD','EUR');
+ INSERT INTO financial_method(method,currency,gateway_code,gateway_decimals) VALUES('card','EUR','EUR',2);
+ UPDATE financial_settings SET multicurrency=true,tax_enabled=true,fees_enabled=true;
+ INSERT INTO financial_tax(name,enabled,bps,inclusive,tax_fee) VALUES ('Test',true,1000,false,false);
+ INSERT INTO financial_fee(currency,enabled,fixed_minor,basis,payer) VALUES ('EUR',true,5,'order','customer');
+ -- Existing discount service has already reduced 200 to 150.
+ SELECT to_jsonb(f) INTO snapshot FROM financial_calculate(150,'EUR','card',NULL,false) f;
+ ASSERT snapshot->>'total_minor'='170';
+ INSERT INTO financial_quote(user_id,codes,prices,currency,discount_code,discount_minor,breakdown,gateway_code,gateway_units,created_at,expires_at)
+ VALUES(u,ARRAY['finance_quote'],ARRAY[200],'EUR','SAVE',50,snapshot,'EUR',170,now()-interval '2 hours',now()-interval '1 hour') RETURNING id INTO expired;
+ BEGIN PERFORM financial_bind(expired,u,ARRAY[s],'SAVE'); ASSERT false; EXCEPTION WHEN no_data_found THEN NULL; END;
+ INSERT INTO financial_quote(user_id,codes,prices,currency,discount_code,discount_minor,breakdown,gateway_code,gateway_units,expires_at)
+ VALUES(u,ARRAY['finance_quote'],ARRAY[200],'EUR','SAVE',50,snapshot,'EUR',170,now()+interval '10 minutes') RETURNING id INTO q;
+ BEGIN PERFORM financial_bind(q,gen_random_uuid(),ARRAY[s],'SAVE'); ASSERT false; EXCEPTION WHEN no_data_found THEN NULL; END;
+ BEGIN PERFORM financial_bind(q,u,ARRAY[s],'OTHER'); ASSERT false; EXCEPTION WHEN no_data_found THEN NULL; END;
+ INSERT INTO financial_reservation(quote_id,card_id) VALUES(q,card);
+ INSERT INTO financial_tax(name,enabled,bps,inclusive,tax_fee) VALUES ('Changed',true,2000,false,false);
+ UPDATE plans SET price_minor=500 WHERE id=p;
+ PERFORM financial_bind(q,u,ARRAY[s],'SAVE');
+ ASSERT (SELECT currency='EUR' AND price_minor=200 AND status='pending_payment' FROM user_subscriptions WHERE id=s);
+ BEGIN PERFORM financial_bind(q,u,ARRAY[s],'SAVE'); ASSERT false; EXCEPTION WHEN unique_violation THEN NULL; END;
+ INSERT INTO card_transfer_receipts(user_id,subscription_id,filename,content_type,receipt_bytes,discount_minor,payable_minor,payment_card_id)
+ VALUES(u,s,'test.pdf','application/pdf','receipt',50,170,card) RETURNING id INTO receipt;
+ BEGIN UPDATE card_transfer_receipts SET payable_minor=1 WHERE id=receipt; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ BEGIN INSERT INTO payments(user_id,subscription_id,method,amount_minor,currency,status,idempotency_key,completed_at)
+ VALUES(u,s,'card_to_card',170,'USD','succeeded','wrong',now()); ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ INSERT INTO payments(user_id,subscription_id,method,amount_minor,currency,status,idempotency_key,completed_at)
+ VALUES(u,s,'card_to_card',170,'EUR','succeeded','right',now()) RETURNING id INTO pay;
+ UPDATE card_transfer_receipts SET status='approved',reviewed_at=now() WHERE id=receipt;
+ BEGIN UPDATE card_transfer_receipts SET status='rejected' WHERE id=receipt; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ ASSERT (SELECT sales_before_refunds=150 AND tax_minor=15 AND customer_fee=5 FROM financial_report WHERE id=(SELECT attempt_id FROM financial_capture WHERE payment_id=pay));
 END $$;
 ROLLBACK;

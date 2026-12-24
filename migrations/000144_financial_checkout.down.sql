@@ -18,7 +18,7 @@ JOIN payment_method_settings pm ON pm.method=m.method AND pm.enabled
 LEFT JOIN financial_price f ON f.plan_id=p.id AND f.currency=c.code
 LEFT JOIN financial_source s ON s.base=b.code AND s.currency=c.code
 LEFT JOIN LATERAL (
- SELECT * FROM financial_rate h WHERE h.base=s.base AND h.currency=s.currency AND h.source=s.provider
+ SELECT h.id,h.rate,h.observed_at FROM financial_rate h WHERE h.base=s.base AND h.currency=s.currency AND h.source=s.provider
  AND h.observed_at<=statement_timestamp()
  AND h.observed_at>statement_timestamp()-make_interval(secs=>s.max_age_seconds)
  ORDER BY h.observed_at DESC LIMIT 1

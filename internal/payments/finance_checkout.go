@@ -9,6 +9,7 @@ import (
  "time"
 
  "backend/internal/requestcontext"
+ "github.com/go-chi/chi/v5"
  "github.com/google/uuid"
  "github.com/jackc/pgx/v5"
 )
@@ -16,7 +17,7 @@ import (
 const financeLive = "SELECT multicurrency OR tax_enabled OR fees_enabled FROM financial_settings"
 const catalogSQL = `SELECT jsonb_build_object('active',multicurrency OR tax_enabled OR fees_enabled,'prices',
  coalesce((SELECT jsonb_agg(jsonb_build_object('code',p.code,'currency',v.currency,'minor',v.amount_minor::text,
- 'decimals',c.decimals,'format',c.display_format,'symbol',c.symbol,'default',c.is_default,'method',v.method) ORDER BY c.is_default DESC,c.sort_order,c.code)
+ 'decimals',c.decimals,'format',c.display_format,'symbol',c.symbol,'nameEn',c.name_en,'nameFa',c.name_fa,'default',c.is_default,'method',v.method) ORDER BY c.is_default DESC,c.sort_order,c.code)
  FROM financial_plan_prices v JOIN plans p ON p.id=v.plan_id JOIN financial_currency c ON c.code=v.currency WHERE v.method='card' AND p.price_minor>0),'[]'))
  FROM financial_settings`
 
@@ -106,4 +107,51 @@ func(ManualCard) Bind(ctx context.Context,tx pgx.Tx,user uuid.UUID,ids []uuid.UU
 func bindCard(r *http.Request,tx pgx.Tx,user uuid.UUID,ids []uuid.UUID)error{
  var provider PaymentProvider=ManualCard{}
  return provider.Bind(r.Context(),tx,user,ids,r.FormValue("quoteId"),r.FormValue("discountCode"))
+}
+
+const subtotalSQL = `WITH requested AS (
+ SELECT code,count(*) quantity FROM unnest($1::text[]) code GROUP BY code
+), line AS (
+ SELECT r.code,r.quantity*CASE WHEN f.multicurrency OR f.tax_enabled OR f.fees_enabled THEN v.amount_minor
+ ELSE p.price_minor END::numeric AS amount
+ FROM requested r JOIN plans p USING(code) CROSS JOIN financial_settings f
+ LEFT JOIN financial_plan_prices v ON v.plan_id=p.id AND v.method='card' AND v.currency=$2
+ WHERE p.active AND p.archived_at IS NULL AND (p.publish_at IS NULL OR p.publish_at<=now())
+ AND (CASE WHEN f.multicurrency OR f.tax_enabled OR f.fees_enabled THEN v.currency ELSE p.currency END)=$2
+) SELECT jsonb_build_object('currency',$2::text,'subtotal',sum(amount)::bigint::text,'lines',jsonb_object_agg(code,amount::bigint::text))
+ FROM line HAVING count(*)=(SELECT count(*) FROM requested)`
+
+func(h *Handler) FinanceSubtotal(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ var input struct{Codes []string; Currency string}
+ dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,16384))
+ dec.DisallowUnknownFields()
+ if dec.Decode(&input)!=nil || len(input.Codes)<1 || len(input.Codes)>100 {writeJSONError(w,400,"invalid basket");return}
+ var out json.RawMessage
+ if h.service.repository.db.QueryRow(r.Context(),subtotalSQL,input.Codes,input.Currency).Scan(&out)!=nil{writeJSONError(w,409,"unavailable basket");return}
+ writeJSON(w,200,out)
+}
+
+func(h *Handler) StartTransfer(w http.ResponseWriter,r *http.Request){
+ user,ok:=requestcontext.UserID(r.Context())
+ if !ok{writeJSONError(w,401,"authentication required");return}
+ id,err:=uuid.Parse(chi.URLParam(r,"quoteID"))
+ var input struct{CardID uuid.UUID}
+ dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,1024));dec.DisallowUnknownFields()
+ if err!=nil||dec.Decode(&input)!=nil||input.CardID==uuid.Nil{writeJSONError(w,400,"invalid transfer");return}
+ ctx:=r.Context()
+ var accepted bool
+ err=h.service.repository.db.QueryRow(ctx,`WITH started AS (
+ INSERT INTO financial_reservation(quote_id,card_id)
+ SELECT q.id,c.id FROM financial_quote q JOIN payment_cards c ON c.id=$3 AND c.active
+ JOIN financial_method m ON m.currency=q.currency AND m.method='card' AND m.enabled
+ JOIN payment_method_settings p ON p.method=m.method AND p.enabled
+ JOIN financial_currency f ON f.code=q.currency AND f.enabled
+ WHERE q.id=$1 AND q.user_id=$2 AND q.expires_at>clock_timestamp()
+ AND NOT EXISTS(SELECT FROM financial_submission WHERE quote_id=q.id)
+ ON CONFLICT DO NOTHING RETURNING quote_id)
+ SELECT EXISTS(SELECT FROM started) OR EXISTS(SELECT FROM financial_reservation r JOIN financial_quote q ON q.id=r.quote_id
+ WHERE q.id=$1 AND q.user_id=$2 AND r.card_id=$3 AND NOT EXISTS(SELECT FROM financial_submission WHERE quote_id=q.id))`,id,user,input.CardID).Scan(&accepted)
+ if err!=nil||!accepted{writeJSONError(w,409,"quote expired or unavailable");return}
+ w.WriteHeader(http.StatusNoContent)
 }

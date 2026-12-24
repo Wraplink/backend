@@ -14,6 +14,16 @@ import (
 // Only server-defined identifiers are used. All supplied fields are bound as text.
 type financeResource struct { read,write,fields,query,save string }
 var financeResources = map[string]financeResource{
+ "refunds":{"financial_reports_view","financial_reports_view","order_number reference currency amount_minor",
+ `SELECT u.order_number::text,f.reference,f.currency,f.amount_minor::text,f.recorded_at FROM financial_refund f JOIN financial_attempt a ON a.id=f.attempt_id JOIN user_subscriptions u ON u.id=a.subscription_id ORDER BY f.recorded_at DESC LIMIT 200`,
+ `INSERT INTO financial_refund(attempt_id,reference,currency,amount_minor)
+ SELECT a.id,$2,$3,$4::text::bigint FROM financial_attempt a JOIN user_subscriptions u ON u.id=a.subscription_id
+ JOIN financial_capture c ON c.attempt_id=a.id WHERE u.order_number=$1::text::bigint AND a.currency=$3`},
+ "settlements":{"financial_reports_view","financial_reports_view","order_number reference settlement_currency settlement_minor provider_fee_minor conversion_fee_minor",
+ `SELECT u.order_number::text,f.reference,f.settlement_currency,f.settlement_minor::text,f.provider_fee_minor::text,f.conversion_fee_minor::text,a.currency fee_currency FROM financial_settlement f JOIN financial_attempt a ON a.id=f.attempt_id JOIN user_subscriptions u ON u.id=a.subscription_id ORDER BY f.recorded_at DESC LIMIT 200`,
+ `INSERT INTO financial_settlement(attempt_id,reference,settlement_currency,settlement_minor,provider_fee_minor,conversion_fee_minor)
+ SELECT a.id,$2,$3,$4::text::bigint,nullif($5,'')::bigint,nullif($6,'')::bigint FROM financial_attempt a JOIN user_subscriptions u ON u.id=a.subscription_id
+ JOIN financial_capture c ON c.attempt_id=a.id WHERE u.order_number=$1::text::bigint AND c.settlement_currency IS NULL AND c.provider_fee_minor IS NULL AND c.conversion_fee_minor IS NULL`},
  "currencies":{"currencies_view","currencies_manage","code name_en name_fa symbol iso_code decimals increment_minor display_format enabled is_default is_base sort_order",
  "SELECT code,name_en,name_fa,symbol,iso_code,decimals,increment_minor::text,display_format,enabled,is_default,is_base,sort_order FROM financial_currency ORDER BY sort_order,code",
  `INSERT INTO financial_currency(code,name_en,name_fa,symbol,iso_code,decimals,increment_minor,display_format,enabled,is_default,is_base,sort_order)
@@ -62,6 +72,9 @@ func (h *Handler) FinanceAdmin(w http.ResponseWriter,r *http.Request) {
   writeJSON(w,200,data);return
  }
  if !h.requireSection(w,r,resource.write){return}
+ if key=="refunds" || key=="settlements" {
+  if _,ok:=h.reviewAdmin(w,r,"receipts_decide");!ok{return}
+ }
  actor,_:=requestcontext.UserID(ctx)
  var body map[string]string
  decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192))

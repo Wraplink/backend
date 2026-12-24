@@ -22,6 +22,7 @@ SELECT jsonb_build_object(
  SELECT coalesce(jsonb_agg(r),'[]') FROM (SELECT currency,max(latest) latest,
  coalesce(sum(amount) FILTER(WHERE current_period),0)::text total,
  coalesce(sum(amount) FILTER(WHERE NOT current_period),0)::text previous,
+ round((coalesce(sum(amount) FILTER(WHERE current_period),0)/nullif(sum(amount) FILTER(WHERE NOT current_period),0)-1)*100,1)::text change_percent,
  coalesce(jsonb_object_agg(day,amount::text) FILTER(WHERE current_period),'{}') daily FROM daily GROUP BY currency ORDER BY currency) r`},
 	"network": {PermissionNetworkMonitor, `WITH live AS (SELECT * FROM network_sessions WHERE state='online' AND last_report_at >= now()-interval '45 seconds'),
  agents AS (SELECT * FROM network_agent_health WHERE status='online' AND last_seen_at>$1)
