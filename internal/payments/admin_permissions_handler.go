@@ -125,12 +125,13 @@ func (h *Handler) requireSection(w http.ResponseWriter, r *http.Request, permiss
 		writeJSONError(w, 401, "authentication required")
 		return false
 	}
+	allowAccess := slices.ContainsFunc(permissions, func(key string) bool { return financialRole(key) == "" })
 	permissions = grantSources(permissions)
 	var allowed bool
 	err := h.service.repository.db.QueryRow(r.Context(), `SELECT
-  EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1)
+  ($3 AND EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1))
   OR EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1
-    AND permission=ANY($2))`, id, permissions).Scan(&allowed)
+    AND permission=ANY($2))`, id, permissions, allowAccess).Scan(&allowed)
 	if err != nil {
 		writeJSONError(w, 500, "authorization unavailable")
 		return false

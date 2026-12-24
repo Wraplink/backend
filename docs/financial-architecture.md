@@ -19,3 +19,5 @@ financial_calculate accepts trusted post-discount minor units, code, method, ver
 financial_report covers linked captures only. Group sales, customer fees, tax and refunds by currency, settlement by settlement_currency, and captured base equivalents by base_code. Unknown costs stay NULL. Refunds do not allocate tax automatically. The tables do not initiate money movement. Existing routes, checkout, callbacks, authorization and dashboards have no integration with these tables yet. Do not enable in production.
 
 Migration 143 extends both permission constraints. No existing grants expand to new finance permissions. Currency managers and rate managers inherit currency read access only. Tax, fee and report grants are independent. Rollback fails closed if grants or audit events use new values. Retain the schema in that case.
+
+Delegation of these six grants requires both access administration and payment review authority. Neither role alone implies any of the new grants.

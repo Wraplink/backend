@@ -83,6 +83,12 @@ func grantSources(required []string) []string {
 
 // Financial delegations are independent of general access administration.
 func financialRole(key string) string {
+	// Payment reviewers with access administration may delegate these grants.
+	// Review authority alone does not grant financial configuration access.
+	switch key {
+	case "currencies_view", "currencies_manage", "rates_manage", "tax_manage", "fees_manage", "financial_reports_view":
+		return "payment_review"
+	}
 	for _, parent := range []string{"payment_review", "discount_admin"} {
 		if key == parent || slices.Contains(implies[parent], key) {
 			return parent

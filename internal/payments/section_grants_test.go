@@ -85,6 +85,7 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	h := NewHandler(NewService(NewRepository(db)))
 	router := chi.NewRouter()
 	router.With(h.SectionMiddleware("tickets_reply")).Post("/reply", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	router.With(h.SectionMiddleware("tax_manage")).Get("/tax", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	router.Put("/{userID}/{permission}", h.UpdateAdminPermission)
 	router.Put("/{userID}", h.UpdateAdminPermission)
 	router.Get("/list", h.ListAdminPermissions)
@@ -121,6 +122,10 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	check("POST", "/decision", 403)
 	check("PUT", path, 403)
 	check("POST", "/reply", 204)
+	check("GET", "/tax", 403)
+	exec("INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'tax_manage')")
+	check("GET", "/tax", 204)
+	exec("DELETE FROM admin_section_permissions WHERE user_id=$1 AND permission='tax_manage'")
 	target := uuid.New()
 	if _, err = db.Exec(ctx, "INSERT INTO users(id,email,full_name,account_status,email_verified) VALUES($1,$2,'Target','active',true)", target, target.String()+"@example.invalid"); err != nil {
 		t.Fatal(err)
