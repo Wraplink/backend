@@ -15,6 +15,7 @@ import (
 )
 
 type Handler struct {
+ gateway CryptoPaymentProvider
 	service *Service
  discountMailer interface { SendDiscountEmail(context.Context,string,string,string) error }
 }
@@ -24,7 +25,7 @@ func NewHandler(service *Service) *Handler {
 		panic("payments: nil service")
 	}
 
-	return &Handler{service: service}
+	h:=&Handler{service:service}; if b:=configuredGateway();b!=nil{h.gateway=b};return h
 }
 
 func (h *Handler) SetDiscountMailer(m interface { SendDiscountEmail(context.Context,string,string,string) error }) { h.discountMailer=m }

@@ -1,6 +1,7 @@
 package payments
 
 import (
+ "context"
  "encoding/json"
  "os"
  "backend/internal/emailnotifications"
@@ -35,6 +36,10 @@ func (h *Handler) quoteDiscount(r *http.Request, userID uuid.UUID, subscriptionI
 }
 
 func (h *Handler) quoteDiscountAmount(r *http.Request,userID uuid.UUID,amount int64,currency,code string)(discountQuote,error){
+ return quoteDiscountTx(r.Context(), h.service.repository.db, userID, amount,currency,code)
+}
+type discountReader interface { QueryRow(context.Context,string,...any) pgx.Row }
+func quoteDiscountTx(ctx context.Context,db discountReader,userID uuid.UUID,amount int64,currency,code string)(discountQuote,error){
  q := discountQuote{PayableMinor:amount,Currency:currency}
  code = strings.ToUpper(strings.TrimSpace(code))
  if code == "" {return q,nil}
@@ -44,7 +49,7 @@ func (h *Handler) quoteDiscountAmount(r *http.Request,userID uuid.UUID,amount in
  var maxUses *int
  var uses int
  var assigned *uuid.UUID
- err := h.service.repository.db.QueryRow(r.Context(),
+ err := db.QueryRow(ctx,
   "SELECT discount_type, discount_value, COALESCE(currency,''), starts_at, expires_at, max_redemptions, redemptions, assigned_user_id FROM discount_codes WHERE code=$1 AND active=true",
   code).Scan(&typ,&value,&discountCurrency,&starts,&expires,&maxUses,&uses,&assigned)
  if err != nil {return discountQuote{},err}

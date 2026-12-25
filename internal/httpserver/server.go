@@ -126,6 +126,7 @@ func NewRouter(
 	r.Get("/api/v1/finance/catalog", paymentsHandler.FinanceCatalog)
 	r.Post("/api/v1/finance/subtotal", paymentsHandler.FinanceSubtotal)
 	r.Get("/api/v1/payment-methods", paymentsHandler.ListPaymentMethods)
+	r.Post("/api/v1/crypto/webhook", paymentsHandler.CryptoWebhook)
 	r.Get("/api/v1/plans", plansHandler.List)
 	if center != nil {
 		r.Route("/api/v1/admin/mail", func(r chi.Router) {
@@ -294,6 +295,11 @@ func NewRouter(
 		r.Post("/discounts/{discountID}/send-email", paymentsHandler.AdminSendDiscountEmail)
 		r.Get("/cards", paymentsHandler.AdminListPaymentCards)
 		r.Put("/methods/{method}", paymentsHandler.AdminSetPaymentMethod)
+		r.Get("/crypto/config", paymentsHandler.CryptoConfig)
+		r.Put("/crypto/config", paymentsHandler.CryptoConfig)
+		r.Post("/crypto/test", paymentsHandler.CryptoConfig)
+		r.Get("/crypto", paymentsHandler.CryptoAdmin)
+		r.Post("/crypto/{id}/reconcile", paymentsHandler.CryptoAdmin)
 		r.Post("/cards", paymentsHandler.AdminCreatePaymentCard)
 		r.Patch("/cards/{cardID}", paymentsHandler.AdminSetPaymentCardActive)
 		r.Get("/receipts", paymentsHandler.PendingReceipts)
@@ -375,6 +381,8 @@ func NewRouter(
 		r.Post("/checkout/finance", paymentsHandler.FinanceQuote)
 		r.Post("/checkout/finance/{quoteID}/start", paymentsHandler.StartTransfer)
 		r.Post("/checkout/discount-quote", paymentsHandler.BasketDiscountQuote)
+		r.Post("/checkout/crypto", paymentsHandler.CryptoCreate)
+		r.Get("/checkout/crypto/{id}", paymentsHandler.CryptoStatus)
 		r.Post("/subscriptions/{subscriptionID}/discount-quote", paymentsHandler.DiscountQuote)
 		r.Post("/checkout/card-receipt", paymentsHandler.SubmitGroupedCardReceipt)
 		r.Post("/subscriptions/{subscriptionID}/card-receipt", paymentsHandler.SubmitCardReceipt)

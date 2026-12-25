@@ -43,7 +43,7 @@ func(ManualPricing) Price(ctx context.Context,tx pgx.Tx,code,currency string)(in
  return amount,rate,expiry,err
 }
 
-const saveQuoteSQL = `WITH calc AS (
+const methodQuoteSQL = `WITH calc AS (
  SELECT f.*,m.gateway_code,m.gateway_decimals,m.unit_divisor,c.decimals,b.code base_code,b.decimals base_decimals,
  c.increment_minor,c.iso_code,c.display_format,c.symbol,t.jurisdiction,coalesce(t.exempt,false) exempt,
  (SELECT coalesce(max(version),0) FROM financial_audit) config_version,
@@ -51,8 +51,8 @@ const saveQuoteSQL = `WITH calc AS (
  (SELECT to_jsonb(rule) FROM financial_fee rule WHERE version=f.fee_version) fee_rule,
  (SELECT to_jsonb(rule) FROM financial_tax rule WHERE version=f.tax_version) tax_rule
  FROM (SELECT 1) seed LEFT JOIN financial_tax_profile t ON t.user_id=$1
- CROSS JOIN LATERAL financial_calculate($2,$3,'card',t.jurisdiction,coalesce(t.exempt,false)) f
- JOIN financial_method m ON m.currency=f.currency AND m.method='card' AND m.enabled
+ CROSS JOIN LATERAL financial_calculate($2,$3,$10,t.jurisdiction,coalesce(t.exempt,false)) f
+ JOIN financial_method m ON m.currency=f.currency AND m.method=$10 AND m.enabled
  JOIN financial_currency c ON c.code=f.currency JOIN financial_currency b ON b.is_base
 ), saved AS (
  INSERT INTO financial_quote(user_id,codes,prices,currency,discount_code,discount_minor,breakdown,rate_id,base_code,base_minor,gateway_code,gateway_units,expires_at)
@@ -72,6 +72,9 @@ const saveQuoteSQL = `WITH calc AS (
  'tax',breakdown->>'tax_minor','fee',breakdown->>'customer_fee','total',breakdown->>'total_minor',
  'inclusive',coalesce((SELECT inclusive FROM financial_tax WHERE version=(breakdown->>'tax_version')::bigint),false),
  'discount',discount_minor::text) FROM saved`
+
+// Retain the nine-argument card statement for existing callers and regression fixtures.
+var saveQuoteSQL = strings.ReplaceAll(methodQuoteSQL,"$10","'card'")
 
 func(h *Handler) FinanceQuote(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Cache-Control","private, no-store")
