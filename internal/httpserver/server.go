@@ -13,6 +13,7 @@ import (
 	"backend/internal/networksessions"
 	"backend/internal/notifications"
 	"backend/internal/payments"
+	"backend/internal/requestcontext"
 	"backend/internal/plans"
 	"backend/internal/proxycredentials"
 	"backend/internal/routeinventory"
@@ -263,6 +264,14 @@ func NewRouter(
 		r.With(paymentsHandler.SectionMiddleware("starter_create")).Post("/", admin.Create)
 		r.With(paymentsHandler.SectionMiddleware("starter_update")).Patch("/{policyID}", admin.SetEnabled)
 	})
+
+	// Rate-limit password verification separately for each authenticated caller.
+	resetLimiter := security.NewRateLimiter(5, time.Minute)
+	r.With(requireAuthMiddleware).Get("/api/v1/admin/factory-reset", paymentsHandler.FactoryResetPreview)
+	r.With(requireAuthMiddleware, paymentsHandler.AccessAdminMiddleware, resetLimiter.Middleware(func(r *http.Request) string {
+		id, _ := requestcontext.UserID(r.Context())
+		return id.String()
+	})).Post("/api/v1/admin/factory-reset", paymentsHandler.FactoryReset)
 
 	r.Route("/api/v1/admin/access", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
