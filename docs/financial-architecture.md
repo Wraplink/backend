@@ -1,12 +1,10 @@
-# Financial rollout plan
+# WrapLink financial architecture
 
-Merge Backend first, then Web, then Platform. Platform compose.yml runs migrate against services/backend/migrations before startup. Check the actual service checkout revisions. Never deploy from a stale copy.
+The release requires Backend migrations 139–147. Merge Backend, Web and Platform in that order after approval. Platform runs migrations from its separate services/backend checkout. Verify both service revisions before deployment.
 
-Backend migrations 10 and 12 store plan prices, wallet balances and payments as bigint minor units with currency. Subscriptions snapshot prices for purchase and renewal. Keep historical values and codes untouched. wallet_card_handler assumes IRR. payment_method_settings uses card/isp/crypto, distinct from payment method identifiers. deposit_service settles development deposits. Review handlers decide manual receipts. No production gateway callback route was identified in httpserver. Confirm each provider contract before enabling it.
+Plan prices, subscription snapshots, payments and wallet balances use integer minor units with currency codes. Preserve historical amounts and verify bank units independently. The wallet card flow uses whole IRR. Never infer a Toman conversion from a currency label alone.
 
-First add an opt-in currency catalog, exact arithmetic and immutable records. Then add validated rate history and fixed plan prices, followed by dated tax and fee rules. Feed the existing checkout_handler discount quote's payable amount into calculations. Grouped checkout locks subscriptions, rejects discounts and mixed currencies. Bind payment verification to immutable attempts before activation. Extend section_grants and existing HTTP routes before exposing admin controls and customer quotes. operation_reports already groups gross payments by currency and Tehran day. Reconcile tax separately before reporting revenue.
-
-Web plan-format, Basket, Checkout, Orders and PaymentReview use IRR versus two decimals. AdminPlans defaults to IRR and Wallet uses an IRR constant. Replace formatting with exact localized minor-unit rendering, then integrate Config and customer selection after API verification. Test all migrations against PostgreSQL, replay callbacks and refunds, check authorization and exercise both locales before enabling anything. No jurisdiction inference from currency or IP. Legal rules require operator review.
+Multi-currency, tax and fees default to off. Rates are entered manually. Configured checkout uses manual card review. ISP and cryptocurrency processors remain disabled. Recording refunds and settlements causes no external transfer. There are no new environment variables or provider credentials. Keep jurisdiction and exemption decisions with authorized operators.
 
 ## Additive database layer
 
