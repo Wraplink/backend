@@ -57,7 +57,8 @@ const saveQuoteSQL = `WITH calc AS (
 ), saved AS (
  INSERT INTO financial_quote(user_id,codes,prices,currency,discount_code,discount_minor,breakdown,rate_id,base_code,base_minor,gateway_code,gateway_units,expires_at)
  SELECT $1,$4,$5,x.currency,$6,$7,to_jsonb(x)||jsonb_build_object('rate',to_jsonb(r),
- 'pricing',(SELECT jsonb_agg(jsonb_build_object('code',p.code,'original_currency',p.currency,'original_minor',p.price_minor,
+ 'pricing',(SELECT jsonb_agg(jsonb_build_object('code',p.code,'plan_id',p.id,'duration_days',p.duration_days,
+ 'data_limit_bytes',p.data_limit_bytes,'unlimited_bandwidth',p.unlimited_bandwidth,'original_currency',p.currency,'original_minor',p.price_minor,
  'strategy',CASE WHEN fp.enabled AND (x.switches->>'multicurrency')::boolean THEN 'fixed' WHEN p.currency=x.currency THEN 'catalog' ELSE 'rate' END)
  ORDER BY lines.pos) FROM unnest($4::text[]) WITH ORDINALITY AS lines(code,pos)
  JOIN plans p ON p.code=lines.code LEFT JOIN financial_price fp ON fp.plan_id=p.id AND fp.currency=x.currency)),$8,

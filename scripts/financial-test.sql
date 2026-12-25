@@ -93,6 +93,8 @@ BEGIN
  -- Existing discount service has already reduced 200 to 150.
  SELECT to_jsonb(f) INTO snapshot FROM financial_calculate(150,'EUR','card',NULL,false) f;
  ASSERT snapshot->>'total_minor'='170';
+ snapshot:=snapshot||jsonb_build_object('pricing',jsonb_build_array(jsonb_build_object(
+  'plan_id',p,'duration_days',1,'data_limit_bytes',1,'unlimited_bandwidth',false)));
  INSERT INTO financial_quote(user_id,codes,prices,currency,discount_code,discount_minor,breakdown,gateway_code,gateway_units,created_at,expires_at)
  VALUES(u,ARRAY['finance_quote'],ARRAY[200],'EUR','SAVE',50,snapshot,'EUR',170,now()-interval '2 hours',now()-interval '1 hour') RETURNING id INTO expired;
  BEGIN PERFORM financial_bind(expired,u,ARRAY[s],'SAVE'); ASSERT false; EXCEPTION WHEN no_data_found THEN NULL; END;
@@ -103,6 +105,10 @@ BEGIN
  INSERT INTO financial_reservation(quote_id,card_id) VALUES(q,card);
  INSERT INTO financial_tax(name,enabled,bps,inclusive,tax_fee) VALUES ('Changed',true,2000,false,false);
  UPDATE plans SET price_minor=500 WHERE id=p;
+ UPDATE user_subscriptions SET duration_days=365 WHERE id=s;
+ BEGIN PERFORM financial_bind(q,u,ARRAY[s],'SAVE'); ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ ASSERT NOT EXISTS(SELECT FROM financial_submission WHERE quote_id=q);
+ UPDATE user_subscriptions SET duration_days=1 WHERE id=s;
  PERFORM financial_bind(q,u,ARRAY[s],'SAVE');
  ASSERT (SELECT currency='EUR' AND price_minor=200 AND status='pending_payment' FROM user_subscriptions WHERE id=s);
  BEGIN PERFORM financial_bind(q,u,ARRAY[s],'SAVE'); ASSERT false; EXCEPTION WHEN unique_violation THEN NULL; END;

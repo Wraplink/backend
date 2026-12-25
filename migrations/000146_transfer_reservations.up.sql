@@ -40,6 +40,12 @@ BEGIN
  denominator:=greatest(1,(q.breakdown->>'amount_minor')::numeric);
  FOR i IN 1..cardinality(ids) LOOP
   SELECT * INTO STRICT s FROM user_subscriptions WHERE id=ids[i] AND user_id=owner_id AND status='pending_payment' AND plan_code=q.codes[i];
+  -- A reserved price cannot buy a different entitlement under a reused plan code.
+  IF (q.breakdown->'pricing'->(i-1)) @> jsonb_build_object(
+    'plan_id',s.plan_id,'duration_days',s.duration_days,'data_limit_bytes',s.data_limit_bytes,
+    'unlimited_bandwidth',s.unlimited_bandwidth) IS NOT TRUE THEN
+   RAISE EXCEPTION 'subscription terms differ from quote';
+  END IF;
   IF EXISTS(SELECT FROM card_transfer_receipts WHERE subscription_id=s.id) THEN RAISE EXCEPTION 'already submitted'; END IF;
   UPDATE user_subscriptions SET price_minor=q.prices[i],currency=q.currency WHERE id=s.id;
   row_amount:=q.prices[i]-CASE WHEN i=1 THEN q.discount_minor ELSE 0 END;
