@@ -42,6 +42,9 @@ func TestFinanceHTTP(t *testing.T) {
  router.Post("/receipt/{subscriptionID}",h.SubmitCardReceipt)
  router.Post("/review/{receiptID}",h.ReviewReceipt)
  router.Get("/report",h.FinanceReport)
+ router.Get("/preference",h.FinancePreference)
+ router.Put("/preference",h.FinancePreference)
+ router.Post("/subtotal",h.FinanceSubtotal)
  call:=func(id uuid.UUID,method,path,body,mime string)*httptest.ResponseRecorder{
   req:=httptest.NewRequest(method,path,strings.NewReader(body)).WithContext(requestcontext.WithUserID(ctx,id))
   req.Header.Set("Content-Type",mime)
@@ -80,6 +83,7 @@ func TestFinanceHTTP(t *testing.T) {
   var count int
   if db.QueryRow(ctx,"SELECT count(*) FROM payments WHERE subscription_id=$1 AND status='succeeded' AND amount_minor::text=$2",sub,expected).Scan(&count)!=nil||count!=1{t.Fatal("missing or duplicate payment")}
  }
+ if !strings.Contains(check(customer,"POST","/subtotal",`{"codes":["finance_http","finance_http"],"currency":"IRR"}`,200),"20000"){t.Fatal("incorrect legacy subtotal")}
  purchase("","10000")
  check(customer,"PUT","/config/tax",`{}`,403)
  check(customer,"GET","/report","",403)
@@ -91,6 +95,9 @@ func TestFinanceHTTP(t *testing.T) {
  save("fees",`{"currency":"USD","method":"card","fixed_minor":"25","bps":"0","minimum_minor":"0","maximum_minor":"","basis":"order","payer":"customer","enabled":"true","starts":"","ends":""}`)
  for _,flag:=range []string{"multicurrency","tax_enabled","fees_enabled"}{save(flag,`{"enabled":"true"}`)}
  check(customer,"POST","/quote",`{"codes":["finance_http"],"currency":"USD","amount":"1"}`,400)
+ check(customer,"PUT","/preference",`{"currency":"USD"}`,204)
+ check(customer,"PUT","/preference",`{"currency":"EUR"}`,409)
+ if !strings.Contains(check(customer,"GET","/preference","",200),"USD"){t.Fatal("currency preference not retained")}
  raw:=check(customer,"POST","/quote",`{"codes":["finance_http"],"currency":"USD"}`,200)
  var quote struct{ID,Total string}
  if json.Unmarshal([]byte(raw),&quote)!=nil||quote.Total!="1125"{t.Fatal(raw)}
@@ -98,5 +105,17 @@ func TestFinanceHTTP(t *testing.T) {
  check(customer,"POST","/start/"+quote.ID,start,204)
  check(customer,"POST","/start/"+quote.ID,start,204)
  purchase(quote.ID,"1125")
- check(admin,"GET","/report?currency=USD&method=card_to_card&status=succeeded","",200)
+ var order string
+ if err=db.QueryRow(ctx,"SELECT s.order_number::text FROM user_subscriptions s JOIN financial_attempt a ON a.subscription_id=s.id WHERE a.quote_id=$1",uuid.MustParse(quote.ID)).Scan(&order);err!=nil{t.Fatal(err)}
+ refund:=fmt.Sprintf(`{"order_number":"%s","reference":"refund-one","currency":"USD","amount_minor":"125"}`,order)
+ check(customer,"PUT","/config/refunds",refund,403)
+ save("refunds",refund)
+ check(admin,"PUT","/config/refunds",refund,409)
+ save("refunds",fmt.Sprintf(`{"order_number":"%s","reference":"refund-two","currency":"USD","amount_minor":"1000"}`,order))
+ settlement:=fmt.Sprintf(`{"order_number":"%s","reference":"settled-once","settlement_currency":"IRR","settlement_minor":"10000","provider_fee_minor":"12","conversion_fee_minor":"2"}`,order)
+ save("settlements",settlement)
+ check(admin,"PUT","/config/settlements",settlement,409)
+ report:=check(admin,"GET","/report?currency=USD&method=card_to_card&status=succeeded","",200)
+ var rows struct{Amounts []struct{Sales,Tax,Refunds,Settled string}}
+ if json.Unmarshal([]byte(report),&rows)!=nil||len(rows.Amounts)!=1||rows.Amounts[0].Sales!="1000"||rows.Amounts[0].Tax!="100"||rows.Amounts[0].Refunds!="1125"||rows.Amounts[0].Settled!="10000"{t.Fatal(report)}
 }

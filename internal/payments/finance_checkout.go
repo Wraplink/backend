@@ -4,6 +4,7 @@ import (
  "context"
  "encoding/json"
  "errors"
+ "io"
  "net/http"
  "strings"
  "time"
@@ -18,7 +19,7 @@ const financeLive = "SELECT multicurrency OR tax_enabled OR fees_enabled FROM fi
 const catalogSQL = `SELECT jsonb_build_object('active',multicurrency OR tax_enabled OR fees_enabled,'prices',
  coalesce((SELECT jsonb_agg(jsonb_build_object('code',p.code,'currency',v.currency,'minor',v.amount_minor::text,
  'decimals',c.decimals,'format',c.display_format,'symbol',c.symbol,'nameEn',c.name_en,'nameFa',c.name_fa,'default',c.is_default,'method',v.method) ORDER BY c.is_default DESC,c.sort_order,c.code)
- FROM financial_plan_prices v JOIN plans p ON p.id=v.plan_id JOIN financial_currency c ON c.code=v.currency WHERE v.method='card' AND p.price_minor>0),'[]'))
+ FROM financial_plan_prices v JOIN plans p ON p.id=v.plan_id JOIN financial_currency c ON c.code=v.currency WHERE v.method='card' AND p.price_minor>0 AND EXISTS(SELECT FROM payment_cards WHERE active)),'[]'))
  FROM financial_settings`
 
 func(h *Handler) FinanceCatalog(w http.ResponseWriter,r *http.Request){
@@ -43,19 +44,28 @@ func(ManualPricing) Price(ctx context.Context,tx pgx.Tx,code,currency string)(in
 }
 
 const saveQuoteSQL = `WITH calc AS (
- SELECT f.*,m.gateway_code,m.gateway_decimals,m.unit_divisor,c.decimals,b.code base_code,b.decimals base_decimals
+ SELECT f.*,m.gateway_code,m.gateway_decimals,m.unit_divisor,c.decimals,b.code base_code,b.decimals base_decimals,
+ c.increment_minor,c.iso_code,c.display_format,c.symbol,t.jurisdiction,coalesce(t.exempt,false) exempt,
+ (SELECT coalesce(max(version),0) FROM financial_audit) config_version,
+ (SELECT to_jsonb(settings) FROM financial_settings settings) switches,
+ (SELECT to_jsonb(rule) FROM financial_fee rule WHERE version=f.fee_version) fee_rule,
+ (SELECT to_jsonb(rule) FROM financial_tax rule WHERE version=f.tax_version) tax_rule
  FROM (SELECT 1) seed LEFT JOIN financial_tax_profile t ON t.user_id=$1
  CROSS JOIN LATERAL financial_calculate($2,$3,'card',t.jurisdiction,coalesce(t.exempt,false)) f
  JOIN financial_method m ON m.currency=f.currency AND m.method='card' AND m.enabled
  JOIN financial_currency c ON c.code=f.currency JOIN financial_currency b ON b.is_base
 ), saved AS (
  INSERT INTO financial_quote(user_id,codes,prices,currency,discount_code,discount_minor,breakdown,rate_id,base_code,base_minor,gateway_code,gateway_units,expires_at)
- SELECT $1,$4,$5,x.currency,$6,$7,to_jsonb(x),$8,
+ SELECT $1,$4,$5,x.currency,$6,$7,to_jsonb(x)||jsonb_build_object('rate',to_jsonb(r),
+ 'pricing',(SELECT jsonb_agg(jsonb_build_object('code',p.code,'original_currency',p.currency,'original_minor',p.price_minor,
+ 'strategy',CASE WHEN fp.enabled AND (x.switches->>'multicurrency')::boolean THEN 'fixed' WHEN p.currency=x.currency THEN 'catalog' ELSE 'rate' END)
+ ORDER BY lines.pos) FROM unnest($4::text[]) WITH ORDINALITY AS lines(code,pos)
+ JOIN plans p ON p.code=lines.code LEFT JOIN financial_price fp ON fp.plan_id=p.id AND fp.currency=x.currency)),$8,
  CASE WHEN x.currency=x.base_code OR r.base=x.base_code THEN x.base_code END,
  CASE WHEN x.currency=x.base_code THEN x.total_minor WHEN r.base=x.base_code THEN financial_round(x.total_minor*power(10::numeric,x.base_decimals),r.rate*power(10::numeric,x.decimals),1) END,
  x.gateway_code,div(x.total_minor*power(10::numeric,x.gateway_decimals),x.unit_divisor*power(10::numeric,x.decimals))::bigint,
  least(statement_timestamp()+interval '15 minutes',$9::timestamptz)
- FROM calc x LEFT JOIN financial_rate r ON r.id=$8
+ FROM calc x LEFT JOIN financial_rate r ON r.id=$8 WHERE x.total_minor<=9007199254740991
  RETURNING *)
  SELECT jsonb_build_object('id',id,'currency',currency,'expires',expires_at,'amount',breakdown->>'amount_minor',
  'tax',breakdown->>'tax_minor','fee',breakdown->>'customer_fee','total',breakdown->>'total_minor',
@@ -67,7 +77,7 @@ func(h *Handler) FinanceQuote(w http.ResponseWriter,r *http.Request){
  user,ok:=requestcontext.UserID(r.Context());if !ok{writeJSONError(w,401,"authentication required");return}
  var input struct{Codes []string; Currency,Discount string}
  decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,16384));decoder.DisallowUnknownFields()
- if decoder.Decode(&input)!=nil || len(input.Codes)<1 || len(input.Codes)>100 || (len(input.Codes)>1 && input.Discount!=""){writeJSONError(w,400,"invalid basket");return}
+ if decoder.Decode(&input)!=nil || decoder.Decode(new(any))!=io.EOF || len(input.Codes)<1 || len(input.Codes)>100 || (len(input.Codes)>1 && input.Discount!=""){writeJSONError(w,400,"invalid basket");return}
  ctx:=r.Context()
  tx,err:=h.service.repository.db.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead})
  if err!=nil{writeJSONError(w,503,"pricing unavailable");return}
@@ -126,7 +136,7 @@ func(h *Handler) FinanceSubtotal(w http.ResponseWriter,r *http.Request){
  var input struct{Codes []string; Currency string}
  dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,16384))
  dec.DisallowUnknownFields()
- if dec.Decode(&input)!=nil || len(input.Codes)<1 || len(input.Codes)>100 {writeJSONError(w,400,"invalid basket");return}
+ if dec.Decode(&input)!=nil || dec.Decode(new(any))!=io.EOF || len(input.Codes)<1 || len(input.Codes)>100 {writeJSONError(w,400,"invalid basket");return}
  var out json.RawMessage
  if h.service.repository.db.QueryRow(r.Context(),subtotalSQL,input.Codes,input.Currency).Scan(&out)!=nil{writeJSONError(w,409,"unavailable basket");return}
  writeJSON(w,200,out)
@@ -153,5 +163,28 @@ func(h *Handler) StartTransfer(w http.ResponseWriter,r *http.Request){
  SELECT EXISTS(SELECT FROM started) OR EXISTS(SELECT FROM financial_reservation r JOIN financial_quote q ON q.id=r.quote_id
  WHERE q.id=$1 AND q.user_id=$2 AND r.card_id=$3 AND NOT EXISTS(SELECT FROM financial_submission WHERE quote_id=q.id))`,id,user,input.CardID).Scan(&accepted)
  if err!=nil||!accepted{writeJSONError(w,409,"quote expired or unavailable");return}
+ w.WriteHeader(http.StatusNoContent)
+}
+
+func(h *Handler) FinancePreference(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","private, no-store")
+ user,ok:=requestcontext.UserID(r.Context())
+ if !ok{writeJSONError(w,401,"authentication required");return}
+ db:=h.service.repository.db
+ ctx:=r.Context()
+ if r.Method==http.MethodGet {
+  var currency string
+  err:=db.QueryRow(ctx,`SELECT coalesce((SELECT f.currency FROM financial_preference f WHERE user_id=$1
+   AND EXISTS(SELECT FROM financial_plan_prices p WHERE p.currency=f.currency AND p.method='card')),'')`,user).Scan(&currency)
+  if err!=nil{writeJSONError(w,503,"currency preference unavailable");return}
+  writeJSON(w,200,map[string]string{"currency":currency});return
+ }
+ var body struct{Currency string}
+ dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,1024));dec.DisallowUnknownFields()
+ if dec.Decode(&body)!=nil{writeJSONError(w,400,"invalid currency");return}
+ tag,err:=db.Exec(ctx,`INSERT INTO financial_preference(user_id,currency) SELECT $1,$2
+  WHERE EXISTS(SELECT FROM financial_plan_prices WHERE currency=$2 AND method='card') AND EXISTS(SELECT FROM payment_cards WHERE active)
+  ON CONFLICT(user_id) DO UPDATE SET currency=excluded.currency,updated_at=now()`,user,body.Currency)
+ if err!=nil||tag.RowsAffected()!=1{writeJSONError(w,409,"currency unavailable");return}
  w.WriteHeader(http.StatusNoContent)
 }

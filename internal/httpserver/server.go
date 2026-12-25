@@ -353,6 +353,8 @@ func NewRouter(
 		r.Get("/", meHandler.Get)
 		r.Patch("/", meHandler.Update)
 		r.Delete("/", accountDeleteHandler.Delete)
+		r.Get("/finance/preference", paymentsHandler.FinancePreference)
+		r.Put("/finance/preference", paymentsHandler.FinancePreference)
 		r.Get("/appearance", meHandler.GetAppearance)
 		r.Put("/appearance", meHandler.SetAppearance)
 		r.Post("/password", passwordChangeHandler.Change)
