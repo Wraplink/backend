@@ -163,3 +163,16 @@ See [Administrative access and migration 137](docs/admin-rbac.md) for the endpoi
 ## Gaming DNS strategy
 
 Apply migration 000138 before this backend. See [domain policy synchronization and rollback](docs/domain-resolution-e2e.md#gaming-strategy).
+
+### Configuration factory reset
+
+Access administrators can preview supported settings using
+`GET /api/v1/admin/factory-reset?scope=all` and execute via
+`POST /api/v1/admin/factory-reset` with `scope`, the preview's `fingerprint`,
+current `password`, `confirmation: "FACTORY RESET"` and
+`backupConfirmed: true`. Scope is `all`, `network`, `payment_methods` or
+`email_marketing` (when the notification schema exists). POST is rate-limited,
+verifies the live administrator role and password, rejects stale previews and
+atomically stores before/after configuration snapshots in `factory_reset_audit`.
+No user, billing, plan, security policy or infrastructure records are deleted.
+Operators must create and verify a platform database backup before resetting.
