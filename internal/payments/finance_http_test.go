@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -140,6 +141,25 @@ func TestFinanceHTTP(t *testing.T) {
 	check(customer, "PUT", "/preference", `{"currency":"EUR"}`, 409)
 	if !strings.Contains(check(customer, "GET", "/preference", "", 200), "USD") {
 		t.Fatal("currency preference not retained")
+	}
+	// A discounted quote must use the same snapshot and only one pool connection.
+	run("INSERT INTO discount_codes(code,discount_type,discount_value) VALUES('QUOTE25','percent',2500)")
+	cfg := db.Config()
+	cfg.MaxConns = 1
+	cfg.MinConns = 0
+	single, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer single.Close()
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req := httptest.NewRequest("POST", "/quote", strings.NewReader(`{"codes":["finance_http"],"currency":"USD","discount":"QUOTE25"}`)).WithContext(requestcontext.WithUserID(limited, customer))
+	rec := httptest.NewRecorder()
+	NewHandler(NewService(NewRepository(single))).FinanceQuote(rec, req)
+	var discounted struct{ Discount, Tax, Fee, Total string }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &discounted) != nil || discounted.Discount != "250" || discounted.Tax != "75" || discounted.Fee != "25" || discounted.Total != "850" {
+		t.Fatal("single connection financial quote", rec.Code, rec.Body.String())
 	}
 	raw := check(customer, "POST", "/quote", `{"codes":["finance_http"],"currency":"USD"}`, 200)
 	var quote struct{ ID, Total string }
