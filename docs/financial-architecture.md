@@ -38,8 +38,8 @@ GET and PUT /api/v1/me/finance/preference use the signed-in user from request co
 
 | Migration | Responsibility |
 | --- | --- |
-| 139 | Seed disabled currency metadata, switches, audit and exact rounding. No installation currency is inferred. |
-| 140 | Map method units, limits, rate sources, observations and fixed prices. |
+| 139 | Record factory reset audit events (main). |
+| 140 | Seed disabled currency metadata, switches, audit and exact rounding. No installation currency is inferred. Map method units, limits, rate sources, observations and fixed prices. |
 | 141 | Store versioned tax and fee rules and calculate the final payable amount. |
 | 142 | Store attempts, captures and refunds with payment checks and a reporting view. |
 | 143 | Extend the existing access administration constraints without broadening existing grants. |
