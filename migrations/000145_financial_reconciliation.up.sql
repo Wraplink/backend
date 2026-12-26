@@ -15,8 +15,8 @@ CREATE FUNCTION financial_protect_paid() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_TABLE_NAME='payments' THEN
   IF EXISTS(SELECT FROM financial_capture WHERE payment_id=OLD.id)
-   AND (OLD.amount_minor,OLD.currency,OLD.user_id,OLD.subscription_id,OLD.method,OLD.completed_at,OLD.status)
-   IS DISTINCT FROM (NEW.amount_minor,NEW.currency,NEW.user_id,NEW.subscription_id,NEW.method,NEW.completed_at,NEW.status)
+   AND (OLD.amount_minor,OLD.currency,OLD.user_id,OLD.subscription_id,OLD.method,OLD.completed_at,OLD.status,OLD.provider_reference,OLD.idempotency_key)
+   IS DISTINCT FROM (NEW.amount_minor,NEW.currency,NEW.user_id,NEW.subscription_id,NEW.method,NEW.completed_at,NEW.status,NEW.provider_reference,NEW.idempotency_key)
    THEN RAISE EXCEPTION 'captured payment is immutable'; END IF;
  ELSE
   IF EXISTS(SELECT FROM financial_attempt WHERE subscription_id=OLD.id)

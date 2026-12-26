@@ -191,7 +191,7 @@ func (h *Handler) CryptoWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var event struct{ StoreID, InvoiceID, DeliveryID, OriginalDeliveryID string }
-	if json.Unmarshal(body, &event) != nil || !safeID.MatchString(event.InvoiceID) || !safeID.MatchString(event.DeliveryID) {
+	if json.Unmarshal(body, &event) != nil || !safeID.MatchString(event.InvoiceID) || !safeID.MatchString(event.DeliveryID) || (event.OriginalDeliveryID != "" && !safeID.MatchString(event.OriginalDeliveryID)) {
 		w.WriteHeader(400)
 		return
 	}

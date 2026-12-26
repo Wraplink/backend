@@ -100,6 +100,14 @@ func signTest(body, secret string) string {
 }
 func TestCryptoWebhookAuthentication(t *testing.T) {
 	b := &BTCPay{secret: "test-only-credential"}
+	body := `{"invoiceId":"abc","deliveryId":"xyz","originalDeliveryId":"bad id"}`
+	req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+	req.Header.Set("BTCPay-Sig", signTest(body, b.secret))
+	recorder := httptest.NewRecorder()
+	(&Handler{gateway: b}).CryptoWebhook(recorder, req)
+	if recorder.Code != 400 {
+		t.Fatal("invalid replay identifier", recorder.Code)
+	}
 	sig := signTest("{}", b.secret)
 	if !b.Authenticate([]byte("{}"), sig) || b.Authenticate([]byte("{ }"), sig) {
 		t.Fatal("raw body signature")
@@ -226,6 +234,11 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
  AND (SELECT count(*) FROM financial_capture c JOIN financial_attempt a ON a.id=c.attempt_id WHERE a.subscription_id=$1)=1 AND (SELECT count(*) FROM payments WHERE subscription_id=$1)=1 AND (SELECT status FROM user_subscriptions WHERE id=$1)='active' AND (SELECT count(*) FROM crypto_audit WHERE invoice_id=$2 AND event='Completed')=1 AND (SELECT count(*) FROM crypto_deliveries WHERE delivery=$3)=1`, sub, id, id.String()).Scan(&ok); err != nil || !ok {
 		t.Fatal("settlement invariant", err)
 	}
+	for _, change := range []string{"rate=rate+1", "due=due+1", "address='changed'", "total=total+1", "settled_at=NULL"} {
+		if _, err := db.Exec(ctx, "UPDATE crypto_invoices SET "+change+" WHERE id=$1", id); err == nil {
+			t.Fatal("changed immutable settlement", change)
+		}
+	}
 	// Factory reset disables the shared method even if a saved policy was enabled.
 	exec("UPDATE payment_method_settings SET enabled=false WHERE method='crypto'")
 	if p, err := h.policy(ctx); err != nil || p.Enabled {
@@ -264,9 +277,13 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
 }
 
 func TestTRONReceiptVerification(t *testing.T) {
-	for _, scenario := range []string{"valid", "stale head", "reorg", "wrong asset", "wrong address", "wrong network", "wrong amount", "removed", "index", "duplicate", "late", "tx index", "tx position", "log transaction", "log position", "log block", "duplicate index", "missing index", "block height", "wrong receipt"} {
+	for _, scenario := range []string{"valid", "stale head", "reorg", "wrong asset", "wrong address", "wrong network", "wrong amount", "removed", "index", "duplicate", "late", "tx index", "tx position", "log transaction", "log position", "log block", "duplicate index", "missing index", "block height", "wrong receipt", "future block", "malformed block hash"} {
 		t.Run(scenario, func(t *testing.T) {
 			hash := strings.Repeat("a", 64)
+			blockHash := "0x" + strings.Repeat("b", 64)
+			if scenario == "malformed block hash" {
+				blockHash = "0x123"
+			}
 			address := "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
 			recipient := tronAddress(address)
 			if recipient == "" || tronAddress("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t") != tronToken {
@@ -315,11 +332,14 @@ func TestTRONReceiptVerification(t *testing.T) {
 						out = map[string]any{"number": "0x81", "timestamp": fmt.Sprintf("0x%x", stamp)}
 						break
 					}
-					h := "block"
+					h := blockHash
 					if scenario == "reorg" {
-						h = "replacement"
+						h = "0x" + strings.Repeat("c", 64)
 					}
 					stamp := now.Unix()
+					if scenario == "future block" {
+						stamp += 120
+					}
 					if scenario == "late" {
 						stamp = expires.Unix()
 					}
@@ -345,7 +365,7 @@ func TestTRONReceiptVerification(t *testing.T) {
 					if scenario == "index" {
 						idx = "0x4"
 					}
-					entry := map[string]any{"transactionHash": "0x" + hash, "transactionIndex": "0x1", "blockHash": "block", "blockNumber": "0x64",
+					entry := map[string]any{"transactionHash": "0x" + hash, "transactionIndex": "0x1", "blockHash": blockHash, "blockNumber": "0x64",
 						"logIndex": idx, "address": "0x" + asset, "removed": scenario == "removed", "data": fmt.Sprintf("0x%064x", value), "topics": []string{"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", "0x" + strings.Repeat("0", 64), "0x" + strings.Repeat("0", 24) + to}}
 					tx, position := "0x"+hash, "0x1"
 					logs := []any{entry}
@@ -365,7 +385,7 @@ func TestTRONReceiptVerification(t *testing.T) {
 					case "duplicate index":
 						logs = append(logs, entry)
 					}
-					out = map[string]any{"transactionHash": tx, "transactionIndex": position, "blockHash": "block", "blockNumber": "0x64", "status": "0x1", "logs": logs}
+					out = map[string]any{"transactionHash": tx, "transactionIndex": position, "blockHash": blockHash, "blockNumber": "0x64", "status": "0x1", "logs": logs}
 				}
 				json.NewEncoder(w).Encode(map[string]any{"result": out})
 			}))

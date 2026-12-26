@@ -1,3 +1,4 @@
+BEGIN;
 CREATE TYPE crypto_state AS ENUM ('Pending','Detected','Confirming','Confirmed','Completed','Underpaid','Overpaid','Expired','Failed','Manual Review','Refunded');
 CREATE TABLE crypto_settings (
  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -50,3 +51,21 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER crypto_refund AFTER INSERT ON financial_refund FOR EACH ROW EXECUTE FUNCTION crypto_refunded();
+
+-- The initial provider binding is write-once. Polling only updates observations.
+CREATE FUNCTION protect_crypto_quote() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF (OLD.id,OLD.subscription_id,OLD.user_id,OLD.policy,OLD.quote_id,OLD.total,OLD.tax,OLD.inclusive,OLD.price,OLD.fee,OLD.discount,OLD.discount_id,OLD.created_at)
+ IS DISTINCT FROM (NEW.id,NEW.subscription_id,NEW.user_id,NEW.policy,NEW.quote_id,NEW.total,NEW.tax,NEW.inclusive,NEW.price,NEW.fee,NEW.discount,NEW.discount_id,NEW.created_at)
+ OR (OLD.gateway_id IS NOT NULL AND (OLD.gateway_id,OLD.address,OLD.due,OLD.rate,OLD.expires_at)
+ IS DISTINCT FROM (NEW.gateway_id,NEW.address,NEW.due,NEW.rate,NEW.expires_at))
+ OR (OLD.settled_at IS NOT NULL AND OLD.settled_at IS DISTINCT FROM NEW.settled_at)
+ THEN RAISE EXCEPTION 'immutable crypto quote or settlement'; END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER crypto_quote_lock BEFORE UPDATE ON crypto_invoices FOR EACH ROW EXECUTE FUNCTION protect_crypto_quote();
+ALTER TABLE crypto_invoices ADD CONSTRAINT crypto_provider_binding CHECK (
+ num_nonnulls(gateway_id,address,due,rate,expires_at)=0 OR
+ (num_nonnulls(gateway_id,address,due,rate,expires_at)=5 AND due>0 AND rate>0 AND expires_at>created_at));
+CREATE INDEX crypto_transfers_invoice ON crypto_transfers(invoice_id);
+COMMIT;

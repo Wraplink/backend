@@ -275,8 +275,8 @@ func (b *BTCPay) transfer(ctx context.Context, id, addr string, tip uint64, inde
 	if err := b.rpc(ctx, "eth_getTransactionReceipt", &receipt, "0x"+id); err != nil {
 		return nil, 0, err
 	}
-	height, err := strconv.ParseUint(receipt.BlockNumber, 0, 64)
-	if err != nil || height == 0 || height > tip || receipt.Status != "0x1" || receipt.TransactionHash != "0x"+id || receipt.BlockHash == "" {
+	height, err := receiptIndex(receipt.BlockNumber)
+	if err != nil || height == 0 || height > tip || receipt.Status != "0x1" || receipt.TransactionHash != "0x"+id || !strings.HasPrefix(receipt.BlockHash, "0x") || !hashPattern.MatchString(receipt.BlockHash[2:]) {
 		return nil, 0, invalidCrypto
 	}
 	actual, err := receiptIndex(receipt.TransactionIndex)
@@ -302,7 +302,7 @@ func (b *BTCPay) transfer(ctx context.Context, id, addr string, tip uint64, inde
 		return nil, 0, unavailable
 	}
 	stamp, err := strconv.ParseInt(block.Timestamp, 0, 64)
-	if err != nil || stamp < start.Unix() || stamp >= end.Unix() || block.Hash != receipt.BlockHash || block.Number != receipt.BlockNumber || actual >= uint64(len(block.Transactions)) || block.Transactions[actual] != receipt.TransactionHash {
+	if err != nil || stamp > time.Now().Unix()+60 || stamp < start.Unix() || stamp >= end.Unix() || block.Hash != receipt.BlockHash || block.Number != receipt.BlockNumber || actual >= uint64(len(block.Transactions)) || block.Transactions[actual] != receipt.TransactionHash {
 		return nil, 0, invalidCrypto
 	}
 	sum := new(big.Int)
@@ -367,7 +367,7 @@ func (b *BTCPay) Inspect(ctx context.Context, o CryptoOrder, q CryptoQuote) (Evi
 		}
 		id, index, logIndex := parts[1], parts[2], parts[3]
 		key := id + ":" + logIndex
-		if !hashPattern.MatchString(id) || seen[key] || (hashes[id] && (logIndex == "" || seen[id+":"])) || p.Destination != q.Address || p.ReceivedDate <= 0 || p.Status == "Invalid" {
+		if !hashPattern.MatchString(id) || seen[key] || (hashes[id] && (logIndex == "" || seen[id+":"])) || p.Destination != q.Address || p.ReceivedDate < q.Expires.Add(-time.Duration(o.Policy.Minutes)*time.Minute).Unix() || p.ReceivedDate > time.Now().Unix()+60 || p.Status == "Invalid" {
 			return e, invalidCrypto
 		}
 		seen[key] = true
