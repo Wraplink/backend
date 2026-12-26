@@ -119,7 +119,7 @@ func (h *Handler) FinanceQuote(w http.ResponseWriter, r *http.Request) {
 		prices[i] = amount
 		total += amount
 	}
-	q, err := h.quoteDiscountAmount(r, user, total, input.Currency, input.Discount)
+	q, err := quoteDiscountTx(ctx, tx, user, total, input.Currency, input.Discount)
 	if err != nil {
 		writeJSONError(w, 409, "discount unavailable")
 		return
