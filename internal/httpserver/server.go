@@ -187,6 +187,7 @@ func NewRouter(
 			dnsRegistryHandler.List,
 		)
 		r.Get("/api/v1/internal/network/domains", dnsRegistryHandler.SnapshotPolicies)
+		r.Post("/api/v1/internal/network/edge-selection", dnsRegistryHandler.SelectEdge)
 		r.Get("/api/v1/internal/network/content-protection", content.Node)
 		r.Post("/api/v1/internal/network/content-protection/ack", content.Ack)
 		r.Post("/api/v1/internal/network/agents/register", dnsRegistryHandler.RegisterAgent)
@@ -252,6 +253,7 @@ func NewRouter(
 			r.With(paymentsHandler.SectionMiddleware("blocked_manage")).Put("/proxy-blocked-networks", dnsRegistryHandler.AdminProxyBlockedNetworks)
 			r.With(paymentsHandler.SectionMiddleware("domains_save")).Put("/domains", dnsRegistryHandler.PutPolicy)
 			r.With(paymentsHandler.SectionMiddleware("domains_save")).Put("/gaming-dns-strategy", dnsRegistryHandler.PutGamingStrategy)
+			r.With(paymentsHandler.SectionMiddleware("domains_save")).Put("/edge-settings", dnsRegistryHandler.PutEdgeSettings)
 			r.With(paymentsHandler.SectionMiddleware("domains_delete")).Delete("/domains/{domain}", dnsRegistryHandler.DeletePolicy)
 		})
 	})

@@ -1,0 +1,35 @@
+# Session edge selection
+
+Migration 149 extends network_domain_policy_revision with edge_settings. Apply it before running this backend. Factory Reset uses 139 on main. The pending finance series also starts at 139. Resolve that separate collision before advancing a version-based production ledger to 149. Numbers 140–148 are left available for the nine pending migrations. Factory Reset uses an explicit allowlist and leaves affinity untouched. Never renumber an applied migration. Use the Platform edge-affinity guide for coordinated rollout.
+
+## Authority and identity
+
+Activation in internal/networkentitlement/repository.go creates network_entitlements.id. The active IP uniqueness constraint and the DNS entitlement store reject ambiguity. Session selection uses the grant ID and mode. An agent-confirmed network_sessions row arrives after forwarding and cannot identify the first DNS request. Manual termination, inactivity handling and quota checks stay in their existing owners. Revocation triggers removal of the entitlement's network_edge_affinity rows. Deletion cascades. Reconnection receives a fresh grant. Inactive grants fail network_live even before cleanup.
+
+GET /api/v1/admin/network/domains and the authenticated domain snapshot include edge_settings and revision. PUT /api/v1/admin/network/edge-settings accepts the full settings object and the revision just read, for example
+
+```json
+{"revision":7,"settings":{"enabled":false,"strategy":"session","automatic":true,"timeout":30,"failures":1,"recovery":1,"cooldown":60,"attempts":5,"draining":[]}}
+```
+
+These settings are the migration defaults. Read access requires domains_view and updates require domains_save. The write and network_edge_settings_audit insert share one SQL statement with the authenticated actor. A stale revision or enabling without shared allocations returns 409. Reload before resubmitting. Nodes receive changes on policy refresh. Keep disabled throughout mixed-version operation.
+
+| Setting | Meaning |
+| --- | --- |
+| enabled | Off preserves legacy rotation. On selects one logical agent before choosing an address. |
+| strategy | session retains the assignment. domain adds the normalized question name to the grant scope, bounded at 4,096 total rows per entitlement. client uses canonical source IP to rank candidates after authorization. round_robin advances a shared sequence on initial placement and replacement. |
+| automatic | Allow replacement on loss of health. No automatic failback. |
+| timeout | 5–300 seconds, capped by existing offline limits. |
+| failures | 1–10 missed timeout windows before reassignment. Stale addresses stop being served immediately. Explicit offline state is immediate. |
+| recovery | 1–10 consecutive health reports before accepting new assignments. A registration counts as a report. A gap longer than the configured timeout resets the counter. |
+| cooldown | 0–3,600 seconds between replacements. First failure can switch immediately. |
+| attempts | 1–100 successful replacements per binding. Errors do not consume the limit. |
+| draining | Up to 128 exact agent IDs. Excluded for new assignments and replacements. Healthy existing assignments stay. |
+
+## Internal contract
+
+POST /api/v1/internal/network/edge-selection requires X-Network-Control-Key on the trusted control channel. DNS Control sends Entitlement, IP, Mode, Domain (matched lease domain or empty for dynamic Gaming), Name, Candidates, Revision and Probe. Response contains agent. Probe reads do not persist a binding or advance rotation. Do not expose this endpoint publicly.
+
+SelectEdge takes a row lock on the active grant, checks subscription, user, mode, IP, quota, liveness and revision, then rechecks agent health and the requested active lease or dynamic capability. The primary key is (entitlement_id, scope). New session placement ranks the greater of binding count and recent online SNI flow count relative to SNI capacity. Existing PollAllocations still enforces domain slot limits. Slots are not bandwidth or TCP connection limits. A healthy binding with no applicable replica fails closed. No lease, route, reservation or usage journal is created by selection. There is no implicit cross-region preference or migration of existing sockets.
+
+Use TEST_DATABASE_URL only with a disposable migrated database. Run go test ./... and EDGE_LOAD_TEST=1 go test -count=1 -run TestEdgeLoadPostgres -v ./internal/dnsregistry separately from other policy writers. The load test creates synthetic users and temporarily changes settings. It measures the handler and PostgreSQL pool, excluding DNS, network transit and caches.

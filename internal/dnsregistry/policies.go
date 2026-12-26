@@ -96,6 +96,10 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
  if !paginate {pageSize=2147483647;page=1}
  offset:=(int64(page)-1)*int64(pageSize)
  if offset<0 {writeJSONError(w,400,"invalid page");return}
+ var before int64
+ if !paginate {
+  if err:=h.db.QueryRow(r.Context(),"SELECT revision FROM network_domain_policy_revision WHERE singleton").Scan(&before);err!=nil {writeJSONError(w,503,"cannot read policy revision");return}
+ }
  var total int64
  if err:=h.db.QueryRow(r.Context(),`SELECT count(*) FROM network_domain_policies p WHERE ($1='' OR p.domain ILIKE '%' || $1 || '%') AND ($2='' OR p.mode=$2) AND `+policyConnectionModeFilter,query,modeFilter,connectionModeFilter,protocol).Scan(&total);err!=nil {writeJSONError(w,500,"cannot count domain policies");return}
  rows,err:=h.db.Query(r.Context(),`SELECT p.domain,p.mode,COALESCE(host(p.specific_ip),''),p.route,p.connection_modes,
@@ -128,9 +132,10 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
   policies=append(policies,p)
  }
  if rows.Err()!=nil {writeJSONError(w,500,"cannot read domain policies");return}
- var revision int64; var strategy string
- if err:=h.db.QueryRow(r.Context(),"SELECT revision,gaming_dns_strategy FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision,&strategy);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
-	response := map[string]any{"gaming_dns_strategy":strategy, "revision": revision, "domains": policies, "total": total, "page": page, "pageSize": pageSize}
+ var revision int64; var strategy string; var edge EdgeSettings
+ if err:=h.db.QueryRow(r.Context(),"SELECT revision,gaming_dns_strategy,edge_settings FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision,&strategy,&edge);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
+	if !paginate && before!=revision {writeJSONError(w,503,"policy changed during snapshot");return}
+ response := map[string]any{"edge_settings":edge,"gaming_dns_strategy":strategy, "revision": revision, "domains": policies, "total": total, "page": page, "pageSize": pageSize}
 	if !paginate {
 		blocks, err := h.db.Query(r.Context(), `SELECT domain,connection_modes FROM dns_managed_domains
    WHERE enabled AND mode='BLOCK' ORDER BY domain`)
