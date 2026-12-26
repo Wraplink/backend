@@ -1,6 +1,6 @@
 # Session edge selection
 
-Migration 149 extends network_domain_policy_revision with edge_settings. Factory Reset (139) uses an explicit allowlist and leaves affinity untouched. The reviewed Finance snapshot (Backend #159, 8dd6df7) combines the catalog and pricing in 140 and ends at 147. Its dependent #161 (e57817f) adds 148. Keep payment features disabled. Never renumber an applied migration.
+Migration 149 extends network_domain_policy_revision with edge_settings. Factory Reset (139) uses an explicit allowlist and leaves affinity untouched. The reviewed Finance snapshot (Backend #159, a6f48bd) combines the catalog and pricing in 140 and ends at 147. Its dependent #161 (df8a712) adds 148. Keep payment features disabled. Never renumber an applied migration.
 
 Run `bash scripts/check-edge-release.sh` on the **combined release checkout** before migration. This compares the complete SQL inventory and SHA-256 digests, including historical files, against the reviewed set. It deliberately fails on an affinity-only checkout. Review any mismatch against the approved release and deployed artifact. The database version alone cannot verify file contents. Never regenerate this manifest to bypass a mismatch.
 
