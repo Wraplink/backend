@@ -13,6 +13,9 @@ docker compose -f compose.yml -f compose.prod.yml logs --tail=100 backend
 
 Production deployments must also set `security.secure-cookies: true` in the active configuration. Environment variables in `.env` are not automatically passed into containers unless referenced by Compose `environment:` or `env_file:`.
 
+[Crypto checkout API and settlement](docs/crypto-payments.md)
+
+
 ## Required startup data
 After PostgreSQL is connected, the backend runs an idempotent reference-data bootstrap before starting the HTTP server.
 
@@ -161,8 +164,6 @@ See [Mail Center setup and API](docs/mail-center.md) for the optional admin modu
 See [Administrative access and migration 137](docs/admin-rbac.md) for the endpoint map, assignment API and rollout.
 
 See the [financial architecture and rollout notes](docs/financial-architecture.md) for staging checks and limitations.
-
-[Crypto checkout API and settlement](docs/crypto-payments.md)
 
 ## Gaming DNS strategy
 
