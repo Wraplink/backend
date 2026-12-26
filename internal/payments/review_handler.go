@@ -90,7 +90,7 @@ func (h *Handler) ReceiptAttachment(w http.ResponseWriter,r *http.Request){
 func (h *Handler) ReviewReceipt(w http.ResponseWriter,r *http.Request){
  reviewer,ok:=h.reviewAdmin(w,r,"receipts_decide");if !ok{return}
  id,err:=uuid.Parse(chi.URLParam(r,"receiptID"));if err!=nil {writeJSONError(w,400,"invalid receipt ID");return}
- var body struct{Decision string `json:"decision"`}
+ var body struct{Decision string `json:"decision"`;VerifiedMinor string `json:"verifiedMinor"`; VerifiedCurrency string `json:"verifiedCurrency"`}
  if err=json.NewDecoder(http.MaxBytesReader(w,r.Body,2048)).Decode(&body);err!=nil || (body.Decision!="approved" && body.Decision!="rejected"){writeJSONError(w,400,"decision must be approved or rejected");return}
  tx,err:=h.service.repository.db.Begin(r.Context());if err!=nil {writeJSONError(w,500,"database error");return};defer tx.Rollback(r.Context())
  var sub,user uuid.UUID;var discount *uuid.UUID;var amount int64;var currency string;var groupID *uuid.UUID
@@ -99,6 +99,13 @@ func (h *Handler) ReviewReceipt(w http.ResponseWriter,r *http.Request){
  WHERE c.id=$1 AND c.status='pending_review' AND s.status='pending_payment' FOR UPDATE OF c,s`,id).Scan(&sub,&user,&discount,&amount,&currency,&groupID)
  if errors.Is(err,pgx.ErrNoRows){writeJSONError(w,409,"receipt already reviewed or subscription not pending");return}
  if err!=nil {writeJSONError(w,500,"database error");return}
+ if body.Decision=="approved" {
+  var matched bool
+  err=tx.QueryRow(r.Context(),`SELECT NOT EXISTS(
+    SELECT FROM financial_attempt a JOIN financial_quote q ON q.id=a.quote_id
+    WHERE a.subscription_id=$1 AND (q.currency<>$2 OR q.breakdown->>'total_minor'<>$3))`,sub,body.VerifiedCurrency,body.VerifiedMinor).Scan(&matched)
+  if err!=nil || !matched {writeJSONError(w,409,"verified payment amount or currency mismatch");return}
+ }
  if groupID!=nil {
   // A single review decision applies atomically to every order sharing this receipt.
   var lockedUser uuid.UUID

@@ -124,6 +124,8 @@ func NewRouter(
 
 	r.With(registrationRateLimitMiddleware, captchaMiddleware).Post("/api/v1/contact", supportHandler.PublicContact)
 	r.Get("/api/v1/payment-cards", paymentsHandler.ListPaymentCards)
+	r.Get("/api/v1/finance/catalog", paymentsHandler.FinanceCatalog)
+	r.Post("/api/v1/finance/subtotal", paymentsHandler.FinanceSubtotal)
 	r.Get("/api/v1/payment-methods", paymentsHandler.ListPaymentMethods)
 	r.Get("/api/v1/plans", plansHandler.List)
 	if center != nil {
@@ -146,6 +148,9 @@ func NewRouter(
 			r.Patch("/preferences/{code}", emailAdmin.SetPreference)
 		})
 	}
+	r.With(requireAuthMiddleware).Get("/api/v1/admin/finance/report", paymentsHandler.FinanceReport)
+	r.With(requireAuthMiddleware).Get("/api/v1/admin/finance/{resource}", paymentsHandler.FinanceAdmin)
+	r.With(requireAuthMiddleware).Put("/api/v1/admin/finance/{resource}", paymentsHandler.FinanceAdmin)
 	r.Route("/api/v1/admin/plans", func(r chi.Router) {
 		r.Use(requireAuthMiddleware)
 
@@ -357,6 +362,8 @@ func NewRouter(
 		r.Get("/", meHandler.Get)
 		r.Patch("/", meHandler.Update)
 		r.Delete("/", accountDeleteHandler.Delete)
+		r.Get("/finance/preference", paymentsHandler.FinancePreference)
+		r.Put("/finance/preference", paymentsHandler.FinancePreference)
 		r.Get("/appearance", meHandler.GetAppearance)
 		r.Put("/appearance", meHandler.SetAppearance)
 		r.Post("/password", passwordChangeHandler.Change)
@@ -374,6 +381,8 @@ func NewRouter(
 		r.Get("/subscriptions/current", subscriptionsHandler.Current)
 		r.Delete("/subscriptions/{subscriptionID}", subscriptionsHandler.CancelPending)
 		r.Post("/subscriptions/{subscriptionID}/pay-with-wallet", paymentsHandler.PaySubscriptionWithWallet)
+		r.Post("/checkout/finance", paymentsHandler.FinanceQuote)
+		r.Post("/checkout/finance/{quoteID}/start", paymentsHandler.StartTransfer)
 		r.Post("/checkout/discount-quote", paymentsHandler.BasketDiscountQuote)
 		r.Post("/subscriptions/{subscriptionID}/discount-quote", paymentsHandler.DiscountQuote)
 		r.Post("/checkout/card-receipt", paymentsHandler.SubmitGroupedCardReceipt)

@@ -256,6 +256,15 @@ func (r *Repository) PaySubscriptionWithWallet(
 		return nil, fmt.Errorf("expire ended subscriptions: %w", err)
 	}
 
+	// Configured checkout currently has only the reviewed card provider.
+	var financeEnabled bool
+	if err := tx.QueryRow(ctx, financeLive).Scan(&financeEnabled); err != nil {
+		return nil, err
+	}
+	if financeEnabled {
+		return nil, ErrInvalidCurrency
+	}
+
 	var amountMinor int64
 	var currency string
 	var subscriptionStatus string

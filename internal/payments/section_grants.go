@@ -41,6 +41,8 @@ var implies = map[string][]string{
 	"proxy_update":        {"proxy_view"},
 	"proxy_revoke":        {"proxy_view"},
 	"protection_manage":   {"protection_view"},
+	"currencies_manage":   {"currencies_view"},
+	"rates_manage":        {"currencies_view"},
 	"methods_update":      {"methods_view"},
 	"cards_create":        {"methods_view"},
 	"cards_update":        {"methods_view"},
@@ -81,6 +83,12 @@ func grantSources(required []string) []string {
 
 // Financial delegations are independent of general access administration.
 func financialRole(key string) string {
+	// Payment reviewers with access administration may delegate these grants.
+	// Review authority alone does not grant financial configuration access.
+	switch key {
+	case "currencies_view", "currencies_manage", "rates_manage", "tax_manage", "fees_manage", "financial_reports_view":
+		return "payment_review"
+	}
 	for _, parent := range []string{"payment_review", "discount_admin"} {
 		if key == parent || slices.Contains(implies[parent], key) {
 			return parent

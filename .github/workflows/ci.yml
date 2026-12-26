@@ -45,6 +45,16 @@ jobs:
 
       - name: Apply PostgreSQL migrations
         run: $(go env GOPATH)/bin/migrate -path migrations -database "$TEST_DATABASE_URL" up
+      - name: Rehearse legacy finance upgrade, rollback and concurrency
+        run: |
+          psql "$TEST_DATABASE_URL" -c "CREATE DATABASE wraplink_finance_upgrade"
+          FINANCE_TEST_DATABASE_URL="${TEST_DATABASE_URL%/*}/wraplink_finance_upgrade?sslmode=disable" bash scripts/financial-upgrade-test.sh
+      - name: Exercise legacy checkout and concurrent manual review
+        run: |
+          psql "$TEST_DATABASE_URL" -c "CREATE DATABASE wraplink_finance_http TEMPLATE wraplink_test"
+          FINANCE_HTTP_TEST_DATABASE_URL="${TEST_DATABASE_URL%/*}/wraplink_finance_http?sslmode=disable" go test ./internal/payments -run "^TestFinanceHTTP$" -count=1
+      - name: Verify financial rules and payment records
+        run: psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/financial-test.sql
 
       - name: Verify notification permission migration rollback and reapply
         run: |

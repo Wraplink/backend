@@ -28,7 +28,7 @@ func TestGrantBoundaries(t *testing.T) {
 			}
 		}
 	}
-	for _, pair := range [][2]string{{"proxy_view", "sessions_view"}, {"tickets_view", "tickets_reply"}, {"network_monitor", "proxy_update"}, {"plans_save", "plans_retire"}, {"email_settings", "email_publish"}, {"dashboard_view", "users"}} {
+	for _, pair := range [][2]string{{"rates_manage", "currencies_manage"}, {"payment_methods", "fees_manage"}, {"currencies_view", "rates_manage"}, {"tax_manage", "financial_reports_view"}, {"proxy_view", "sessions_view"}, {"tickets_view", "tickets_reply"}, {"network_monitor", "proxy_update"}, {"plans_save", "plans_retire"}, {"email_settings", "email_publish"}, {"dashboard_view", "users"}} {
 		if slices.Contains(grantSources([]string{pair[1]}), pair[0]) {
 			t.Error(pair)
 		}
@@ -55,8 +55,11 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, direction := range []string{"up", "up", "down", "up"} {
-		sql, err := os.ReadFile("../../migrations/000137_admin_actions." + direction + ".sql")
+	for _, migration := range []string{
+		"000137_admin_actions.up", "000137_admin_actions.up", "000137_admin_actions.down", "000137_admin_actions.up",
+		"000143_financial_permissions.up", "000143_financial_permissions.up", "000143_financial_permissions.down", "000143_financial_permissions.up",
+	} {
+		sql, err := os.ReadFile("../../migrations/" + migration + ".sql")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,6 +85,7 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	h := NewHandler(NewService(NewRepository(db)))
 	router := chi.NewRouter()
 	router.With(h.SectionMiddleware("tickets_reply")).Post("/reply", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	router.With(h.SectionMiddleware("tax_manage")).Get("/tax", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	router.Put("/{userID}/{permission}", h.UpdateAdminPermission)
 	router.Put("/{userID}", h.UpdateAdminPermission)
 	router.Get("/list", h.ListAdminPermissions)
@@ -118,6 +122,10 @@ func TestActionMigrationAndAuthorization(t *testing.T) {
 	check("POST", "/decision", 403)
 	check("PUT", path, 403)
 	check("POST", "/reply", 204)
+	check("GET", "/tax", 403)
+	exec("INSERT INTO admin_section_permissions(user_id,permission) VALUES($1,'tax_manage')")
+	check("GET", "/tax", 204)
+	exec("DELETE FROM admin_section_permissions WHERE user_id=$1 AND permission='tax_manage'")
 	target := uuid.New()
 	if _, err = db.Exec(ctx, "INSERT INTO users(id,email,full_name,account_status,email_verified) VALUES($1,$2,'Target','active',true)", target, target.String()+"@example.invalid"); err != nil {
 		t.Fatal(err)

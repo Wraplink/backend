@@ -64,6 +64,7 @@ var sectionPermissions = []string{
 	PermissionContactMessages, "contacts_view", "contacts_update",
 	"mail_center", "mail_manage", "mail_delete",
 	PermissionEmailNotifications, "email_view", "email_settings", "email_test", "email_publish", "email_message",
+	"currencies_view", "currencies_manage", "rates_manage", "tax_manage", "fees_manage", "financial_reports_view",
 	PermissionPaymentMethods, "methods_view", "methods_update", "cards_create", "cards_update",
 	"discounts_view", "discounts_create", "discounts_disable", "discounts_email",
 }
@@ -124,12 +125,13 @@ func (h *Handler) requireSection(w http.ResponseWriter, r *http.Request, permiss
 		writeJSONError(w, 401, "authentication required")
 		return false
 	}
+	allowAccess := slices.ContainsFunc(permissions, func(key string) bool { return financialRole(key) == "" })
 	permissions = grantSources(permissions)
 	var allowed bool
 	err := h.service.repository.db.QueryRow(r.Context(), `SELECT
-  EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1)
+  ($3 AND EXISTS(SELECT 1 FROM access_admins WHERE user_id=$1))
   OR EXISTS(SELECT 1 FROM admin_section_permissions WHERE user_id=$1
-    AND permission=ANY($2))`, id, permissions).Scan(&allowed)
+    AND permission=ANY($2))`, id, permissions, allowAccess).Scan(&allowed)
 	if err != nil {
 		writeJSONError(w, 500, "authorization unavailable")
 		return false
