@@ -33,6 +33,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Verify published history and pending migration dependencies
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$BASE:migrations/000147_currency_preferences.up.sql"; then
+            git fetch --no-tags origin refs/pull/159/head:refs/edge/finance
+          fi
+          if ! git cat-file -e "$BASE:migrations/000148_crypto.up.sql"; then
+            git fetch --no-tags origin refs/pull/161/head:refs/edge/crypto
+          fi
+          python3 scripts/test-migrations.py "$BASE"
+          python3 scripts/check-migrations.py "$BASE" "$RUNNER_TEMP/release-sql"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -42,6 +60,21 @@ jobs:
 
       - name: Install migration runner
         run: go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.3
+
+      - name: Rehearse combined release on disposable PostgreSQL
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE edge_release_ci'
+          url="${TEST_DATABASE_URL%/*}/edge_release_ci?sslmode=disable"
+          runner=("$(go env GOPATH)/bin/migrate" -path "$RUNNER_TEMP/release-sql" -database "$url")
+          "${runner[@]}" goto 139
+          "${runner[@]}" up
+          test "$(psql "$url" -XAtc "SELECT edge_settings->>'enabled' FROM network_domain_policy_revision")" = false
+          if [[ "$(psql "$url" -XAtc 'SELECT version FROM schema_migrations')" == 149 ]]; then
+            "${runner[@]}" down 10
+            "${runner[@]}" up
+          fi
 
       - name: Apply PostgreSQL migrations
         run: $(go env GOPATH)/bin/migrate -path migrations -database "$TEST_DATABASE_URL" up

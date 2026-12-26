@@ -181,3 +181,5 @@ verifies the live administrator role and password, rejects stale previews and
 atomically stores before/after configuration snapshots in `factory_reset_audit`.
 No user, billing, plan, security policy or infrastructure records are deleted.
 Operators must create and verify a platform database backup before resetting.
+
+See [session edge selection](docs/edge-affinity.md) for migration 149, API contracts, audit records, health controls and isolated load tests.
