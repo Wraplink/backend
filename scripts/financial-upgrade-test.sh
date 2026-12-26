@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 sql() { psql -X -qAt -v ON_ERROR_STOP=1 "$FINANCE_TEST_DATABASE_URL" "$@"; }
 [[ "$(sql -c "SELECT count(*) FROM pg_tables WHERE schemaname='public'")" == 0 ]] || { echo 'Expected empty database' >&2; exit 1; }
 for file in migrations/*.up.sql; do
-  [[ "$file" < migrations/000139 ]] || break
+  [[ "$file" < migrations/000140 ]] || break
   sql -f "$file"
 done
 sql <<'SQL'
@@ -38,7 +38,7 @@ verify_legacy() {
 }
 apply_finance() {
   for f in migrations/*.up.sql; do
-    [[ "$f" < migrations/000139 ]] && continue
+    [[ "$f" < migrations/000140 ]] && continue
     sql -f "$f"
     if [[ "$f" == migrations/000144* ]]; then
       verify_legacy
@@ -51,7 +51,7 @@ apply_finance() {
 }
 apply_finance
 for f in $(printf '%s\n' migrations/*.down.sql | sort -r); do
-  [[ "$f" < migrations/000139 ]] && break
+  [[ "$f" < migrations/000140 ]] && break
   sql -f "$f"
 done
 apply_finance

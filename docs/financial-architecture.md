@@ -1,6 +1,6 @@
 # WrapLink financial architecture
 
-The release requires Backend migrations 139–147. Merge Backend, Web and Platform in that order after approval. Platform runs migrations from its separate services/backend checkout. Verify both service revisions before deployment.
+The release requires Backend migrations 140–147. Merge Backend, Web and Platform in that order after approval. Platform runs migrations from its separate services/backend checkout. Verify both service revisions before deployment.
 
 Plan prices, subscription snapshots, payments and wallet balances use integer minor units with currency codes. Preserve historical amounts and verify bank units independently. The wallet card flow uses whole IRR. Never infer a Toman conversion from a currency label alone.
 
@@ -8,7 +8,9 @@ Multi-currency, tax and fees default to off. Rates are entered manually. Configu
 
 ## Additive database layer
 
-Migrations 139–147 require PostgreSQL. Run `psql -X "$TEST_DATABASE_URL" -f scripts/financial-test.sql` on a clean migrated test database. Tests roll back fixtures. No historical monetary data is rewritten. Defaults are off with no base and no default selected. The audit trigger uses transaction-local wraplink.actor with database role fallback. Restrict write privileges to trusted service roles.
+Main reserves 139 for the factory reset audit. The draft catalog and pricing DDL now run together in 140. Transfer reservations remain 146 and currency preferences remain 147. Start clean test databases from the current migration files. If a database has already applied the earlier draft catalog as version 139, stop and compare its schema and migration history against a backup. Do not force versions or apply 140 on top of a pre-existing catalog. Rebuild disposable fixtures or prepare an individually reviewed recovery for retained records.
+
+Migrations 140–147 require PostgreSQL. Run `psql -X "$TEST_DATABASE_URL" -f scripts/financial-test.sql` on a clean migrated test database. Tests roll back fixtures. No historical monetary data is rewritten. Defaults are off with no base and no default selected. The audit trigger uses transaction-local wraplink.actor with database role fallback. Restrict write privileges to trusted service roles.
 
 financial_plan_prices selects an exact fixed price before converting the plan currency. Rate units are target major units per source major unit. Select the most recent unexpired observation from the configured source. Change provider to manual to select independent manual observations. No automatic provider is connected. Keep observed_at in UTC. The view returns an expiry at effective time plus source maximum age.
 
