@@ -7,8 +7,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"strconv"
+	"strings"
 	"time"
 )
+
+// Retain the nine-argument card statement for existing callers and regression fixtures.
+var saveQuoteSQL = strings.ReplaceAll(methodQuoteSQL, "$10", "'card'")
 
 func auditCrypto(ctx context.Context, tx pgx.Tx, id, actor *uuid.UUID, event string, details any) error {
 	_, err := tx.Exec(ctx, "INSERT INTO crypto_audit(invoice_id,actor,event,details) VALUES($1,$2,$3,$4)", id, actor, event, details)

@@ -135,6 +135,18 @@ func (b *BTCPay) network(ctx context.Context) error {
 	}
 	return nil
 }
+func (b *BTCPay) healthyTip(ctx context.Context) (uint64, error) {
+	var block struct{ Timestamp, Number string }
+	if b.network(ctx) != nil || b.rpc(ctx, "eth_getBlockByNumber", &block, "latest", false) != nil {
+		return 0, unavailable
+	}
+	tip, err := receiptIndex(block.Number)
+	stamp, stampErr := strconv.ParseInt(block.Timestamp, 0, 64)
+	if err != nil || tip == 0 || stampErr != nil || stamp < time.Now().Unix()-60 || stamp > time.Now().Unix()+60 {
+		return 0, unavailable
+	}
+	return tip, nil
+}
 func (b *BTCPay) Probe(ctx context.Context, p CryptoPolicy) error {
 	var methods []struct {
 		PaymentMethodID string
@@ -145,18 +157,8 @@ func (b *BTCPay) Probe(ctx context.Context, p CryptoPolicy) error {
 	}
 	for _, m := range methods {
 		if m.Enabled && m.PaymentMethodID == p.Method {
-			if err := b.network(ctx); err != nil {
-				return err
-			}
-			var block struct{ Timestamp string }
-			if b.rpc(ctx, "eth_getBlockByNumber", &block, "latest", false) != nil {
-				return unavailable
-			}
-			stamp, err := strconv.ParseInt(block.Timestamp, 0, 64)
-			if err != nil || time.Since(time.Unix(stamp, 0)) > time.Minute || time.Until(time.Unix(stamp, 0)) > time.Minute {
-				return unavailable
-			}
-			return nil
+			_, err := b.healthyTip(ctx)
+			return err
 		}
 	}
 	return unavailable
@@ -250,15 +252,24 @@ var hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 // The USDt plugin identifies a transfer by hash-transactionIndex-log-logIndex.
 // Plain hashes and older IDs can only identify a single matching Transfer.
-var transferID = regexp.MustCompile(`^(?:0x)?([a-f0-9]{64})(?:-((?:0x[a-f0-9]+|[0-9]+)?)(?:-log-([0-9]+))?)?$`)
+var transferID = regexp.MustCompile(`^(?:0x)?([a-f0-9]{64})(?:-(0x[a-f0-9]+|[0-9]+)(?:-log-([0-9]+))?)?$`)
+
+// JSON-RPC quantities are hexadecimal. Greenfield also emits decimal indexes.
+// Never interpret a decimal identifier with a leading zero as octal.
+func receiptIndex(value string) (uint64, error) {
+	if !strings.HasPrefix(value, "0x") || len(value) < 3 || (len(value) > 3 && value[2] == '0') {
+		return 0, invalidCrypto
+	}
+	return strconv.ParseUint(value[2:], 16, 64)
+}
 
 func (b *BTCPay) transfer(ctx context.Context, id, addr string, tip uint64, index, logIndex string, start, end time.Time) (*big.Rat, int, error) {
 	var receipt struct {
 		Status, BlockNumber, BlockHash, TransactionHash, TransactionIndex string
 		Logs                                                              []struct {
-			Address, Data, LogIndex string
-			Topics                  []string
-			Removed                 bool
+			Address, Data, LogIndex, TransactionHash, TransactionIndex, BlockHash, BlockNumber string
+			Topics                                                                             []string
+			Removed                                                                            bool
 		}
 	}
 	if err := b.rpc(ctx, "eth_getTransactionReceipt", &receipt, "0x"+id); err != nil {
@@ -268,35 +279,51 @@ func (b *BTCPay) transfer(ctx context.Context, id, addr string, tip uint64, inde
 	if err != nil || height == 0 || height > tip || receipt.Status != "0x1" || receipt.TransactionHash != "0x"+id || receipt.BlockHash == "" {
 		return nil, 0, invalidCrypto
 	}
+	actual, err := receiptIndex(receipt.TransactionIndex)
+	if err != nil {
+		return nil, 0, invalidCrypto
+	}
 	if index != "" {
-		expected, err := strconv.ParseUint(index, 0, 64)
-		actual, e := strconv.ParseUint(receipt.TransactionIndex, 0, 64)
-		if err != nil || e != nil || expected != actual {
+		base := 10
+		if strings.HasPrefix(index, "0x") {
+			base = 16
+			index = index[2:]
+		}
+		expected, err := strconv.ParseUint(index, base, 64)
+		if err != nil || expected != actual {
 			return nil, 0, invalidCrypto
 		}
 	}
-	var block struct{ Hash, Timestamp string }
+	var block struct {
+		Hash, Timestamp, Number string
+		Transactions            []string
+	}
 	if b.rpc(ctx, "eth_getBlockByNumber", &block, receipt.BlockNumber, false) != nil {
 		return nil, 0, unavailable
 	}
 	stamp, err := strconv.ParseInt(block.Timestamp, 0, 64)
-	if err != nil || stamp < start.Unix() || stamp >= end.Unix() || block.Hash != receipt.BlockHash {
+	if err != nil || stamp < start.Unix() || stamp >= end.Unix() || block.Hash != receipt.BlockHash || block.Number != receipt.BlockNumber || actual >= uint64(len(block.Transactions)) || block.Transactions[actual] != receipt.TransactionHash {
 		return nil, 0, invalidCrypto
 	}
 	sum := new(big.Int)
+	indexes := make(map[uint64]bool)
+	matched := false
 	for _, l := range receipt.Logs {
-		if logIndex != "" {
-			n, err := strconv.ParseUint(l.LogIndex, 0, 64)
-			if err != nil || strconv.FormatUint(n, 10) != logIndex {
-				continue
-			}
+		n, err := receiptIndex(l.LogIndex)
+		if err != nil || indexes[n] || l.TransactionHash != receipt.TransactionHash || l.TransactionIndex != receipt.TransactionIndex || l.BlockHash != receipt.BlockHash || l.BlockNumber != receipt.BlockNumber || l.Removed {
+			return nil, 0, invalidCrypto
+		}
+		indexes[n] = true
+		if logIndex != "" && strconv.FormatUint(n, 10) != logIndex {
+			continue
 		}
 		if l.Address != "0x"+tronToken || len(l.Topics) != 3 || l.Topics[0] != "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" || l.Topics[2] != "0x"+strings.Repeat("0", 24)+addr {
 			continue
 		}
-		if sum.Sign() != 0 || l.Removed || !strings.HasPrefix(l.Data, "0x") || !hashPattern.MatchString(l.Data[2:]) {
+		if matched || !strings.HasPrefix(l.Data, "0x") || !hashPattern.MatchString(l.Data[2:]) {
 			return nil, 0, invalidCrypto
 		}
+		matched = true
 		amount, _ := new(big.Int).SetString(l.Data[2:], 16)
 		sum.Add(sum, amount)
 	}
@@ -325,11 +352,7 @@ func (b *BTCPay) Inspect(ctx context.Context, o CryptoOrder, q CryptoQuote) (Evi
 		}
 		return e, nil
 	}
-	var head string
-	if b.network(ctx) != nil || b.rpc(ctx, "eth_blockNumber", &head) != nil {
-		return e, unavailable
-	}
-	tip, err := strconv.ParseUint(head, 0, 64)
+	tip, err := b.healthyTip(ctx)
 	if err != nil {
 		return e, unavailable
 	}

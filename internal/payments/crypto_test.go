@@ -66,6 +66,11 @@ func TestCryptoTransitions(t *testing.T) {
 	if !slices.Equal(transitions("Pending", testPolicy, q, e, q.Expires), []string{"Expired"}) {
 		t.Fatal("expiry")
 	}
+	e = verified()
+	e.Paid = "9.999999"
+	if !slices.Equal(transitions("Underpaid", testPolicy, q, e, q.Expires), []string{"Manual Review"}) {
+		t.Fatal("partial payment at expiry")
+	}
 	if len(edges) != 11 {
 		t.Fatal("state count")
 	}
@@ -217,6 +222,25 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
 	if err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM financial_report r JOIN financial_attempt a ON a.id=r.id WHERE a.subscription_id=$1 AND r.tax_minor=100 AND r.customer_fee=13 AND r.total_minor=1113)=1 AND (SELECT count(*) FROM payments WHERE subscription_id=$1)=1 AND (SELECT status FROM user_subscriptions WHERE id=$1)='active' AND (SELECT count(*) FROM crypto_audit WHERE invoice_id=$2 AND event='Completed')=1 AND (SELECT count(*) FROM crypto_deliveries WHERE delivery=$3)=1`, sub, id, id.String()).Scan(&ok); err != nil || !ok {
 		t.Fatal("settlement invariant", err)
 	}
+	// A different order cannot claim a transfer already captured on this network.
+	second := uuid.New()
+	exec("INSERT INTO user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes) SELECT $1,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes FROM user_subscriptions WHERE id=$2", second, sub)
+	r := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"subscriptionId":"%s","method":"USDT-TRON","currency":"USD"}`, second))).WithContext(requestcontext.WithUserID(ctx, user))
+	w := httptest.NewRecorder()
+	h.CryptoCreate(w, r)
+	var other struct{ ID uuid.UUID }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &other) != nil || other.ID == uuid.Nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if err = h.reconcile(ctx, other.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow(ctx, `SELECT state='Manual Review' AND settled_at IS NULL
+ AND NOT EXISTS(SELECT FROM payments WHERE subscription_id=$2)
+ AND (SELECT status FROM user_subscriptions WHERE id=$2)='pending_payment'
+ AND (SELECT count(*) FROM crypto_transfers WHERE invoice_id=$3)=1 FROM crypto_invoices WHERE id=$1`, other.ID, second, id).Scan(&ok); err != nil || !ok {
+		t.Fatal("duplicate transfer was not isolated", err)
+	}
 	f.evidence.Reorg = true
 	h.gateway = f
 	if err = h.reconcile(ctx, id, nil); err != nil {
@@ -228,7 +252,7 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
 }
 
 func TestTRONReceiptVerification(t *testing.T) {
-	for _, scenario := range []string{"valid", "reorg", "wrong asset", "wrong address", "wrong network", "wrong amount", "removed", "index", "duplicate", "late"} {
+	for _, scenario := range []string{"valid", "stale head", "reorg", "wrong asset", "wrong address", "wrong network", "wrong amount", "removed", "index", "duplicate", "late", "tx index", "tx position", "log transaction", "log position", "log block", "duplicate index", "missing index", "block height", "wrong receipt"} {
 		t.Run(scenario, func(t *testing.T) {
 			hash := strings.Repeat("a", 64)
 			address := "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
@@ -254,7 +278,10 @@ func TestTRONReceiptVerification(t *testing.T) {
 				if r.Header.Get("Authorization") != "" {
 					t.Error("gateway token leaked to RPC")
 				}
-				var input struct{ Method string }
+				var input struct {
+					Method string
+					Params []any
+				}
 				if json.NewDecoder(r.Body).Decode(&input) != nil {
 					t.Error("bad request")
 					return
@@ -266,9 +293,16 @@ func TestTRONReceiptVerification(t *testing.T) {
 					if scenario == "wrong network" {
 						out = "0x1"
 					}
-				case "eth_blockNumber":
-					out = "0x81"
+
 				case "eth_getBlockByNumber":
+					if len(input.Params) > 0 && input.Params[0] == "latest" {
+						stamp := now.Unix()
+						if scenario == "stale head" {
+							stamp -= 120
+						}
+						out = map[string]any{"number": "0x81", "timestamp": fmt.Sprintf("0x%x", stamp)}
+						break
+					}
 					h := "block"
 					if scenario == "reorg" {
 						h = "replacement"
@@ -277,7 +311,14 @@ func TestTRONReceiptVerification(t *testing.T) {
 					if scenario == "late" {
 						stamp = expires.Unix()
 					}
-					out = map[string]any{"hash": h, "timestamp": fmt.Sprintf("0x%x", stamp)}
+					txID, height := "0x"+hash, "0x64"
+					if scenario == "tx position" {
+						txID = "other"
+					}
+					if scenario == "block height" {
+						height = "0x63"
+					}
+					out = map[string]any{"hash": h, "timestamp": fmt.Sprintf("0x%x", stamp), "number": height, "transactions": []string{"other", txID}}
 				case "eth_getTransactionReceipt":
 					asset, to, value, idx := tronToken, recipient, 10000000, "0x3"
 					if scenario == "wrong asset" {
@@ -292,8 +333,27 @@ func TestTRONReceiptVerification(t *testing.T) {
 					if scenario == "index" {
 						idx = "0x4"
 					}
-					out = map[string]any{"transactionHash": "0x" + hash, "transactionIndex": "0x1", "blockHash": "block", "blockNumber": "0x64", "status": "0x1", "logs": []any{map[string]any{
-						"logIndex": idx, "address": "0x" + asset, "removed": scenario == "removed", "data": fmt.Sprintf("0x%064x", value), "topics": []string{"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", "0x" + strings.Repeat("0", 64), "0x" + strings.Repeat("0", 24) + to}}}}
+					entry := map[string]any{"transactionHash": "0x" + hash, "transactionIndex": "0x1", "blockHash": "block", "blockNumber": "0x64",
+						"logIndex": idx, "address": "0x" + asset, "removed": scenario == "removed", "data": fmt.Sprintf("0x%064x", value), "topics": []string{"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", "0x" + strings.Repeat("0", 64), "0x" + strings.Repeat("0", 24) + to}}
+					tx, position := "0x"+hash, "0x1"
+					logs := []any{entry}
+					switch scenario {
+					case "tx index":
+						position = "0x0"
+					case "wrong receipt":
+						tx = "other"
+					case "log transaction":
+						entry["transactionHash"] = "other"
+					case "log position":
+						entry["transactionIndex"] = "0x2"
+					case "log block":
+						entry["blockHash"] = "other"
+					case "missing index":
+						delete(entry, "logIndex")
+					case "duplicate index":
+						logs = append(logs, entry)
+					}
+					out = map[string]any{"transactionHash": tx, "transactionIndex": position, "blockHash": "block", "blockNumber": "0x64", "status": "0x1", "logs": logs}
 				}
 				json.NewEncoder(w).Encode(map[string]any{"result": out})
 			}))
