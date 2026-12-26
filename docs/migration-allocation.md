@@ -6,9 +6,9 @@ Treat main and installed artifacts as immutable. A SQL file can be renumbered or
 
 ## Affinity release ledger
 
-Factory Reset occupies 139. Finance #159 a6f48bd supplies 140–147. Crypto #161 df8a712 depends on Finance and supplies 148. Session affinity #162 uses 149. Assemble #161 on #159 before integrating the stack into main and then #162. Re-run CI after integration. Never deploy a partial checkout.
+Factory Reset occupies 139. Finance #159 a6f48bd supplies 140–147. Crypto #161 df8a712 depends on Finance and supplies 148. Session affinity #162 uses 149. Finance #159 is now on main at b8df5e0. Compare #161 with current main before #162. Target main for the crypto release and preserve the Factory Reset README section alongside the crypto link. Re-run CI after integration. Never deploy a partial checkout.
 
-The previous pending snapshots 8dd6df7 and e57817f were superseded before publication on main. The revised 145 up protects provider reference and idempotency key. The 146 and 147 down scripts lock the affected tables before checking for records. The 148 up makes provider binding and quote terms immutable, validates complete binding and indexes transfers. Its transactional down locks tables and refuses to remove delivery history. No SQL through 139 changed.
+The previous pending snapshots 8dd6df7 and e57817f were superseded before publication on main. Main b8df5e0 now freezes all files through 147. The revised 145 up protects provider reference and idempotency key. The 146 and 147 down scripts lock the affected tables before checking for records. The 148 up makes provider binding and quote terms immutable, validates complete binding and indexes transfers. Its transactional down locks tables and refuses to remove delivery history. No SQL through 139 changed.
 
 CI compares the PR checkout to its base and composes outstanding SQL from the two dependency PRs in a temporary directory. It rejects mismatched overlapping files, duplicate numbers, orphan scripts, missing release versions and unreviewed digests. PostgreSQL then exercises the combined schema separately from the actual checkout. A dependency edit requires rerunning the dependent PR checks against the live heads before approval. Do not merge based on stale results.
 
