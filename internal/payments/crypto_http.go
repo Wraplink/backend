@@ -15,7 +15,8 @@ import (
 
 func (h *Handler) policy(ctx context.Context) (CryptoPolicy, error) {
 	var p CryptoPolicy
-	err := h.service.repository.db.QueryRow(ctx, `SELECT policy FROM crypto_settings`).Scan(&p)
+	err := h.service.repository.db.QueryRow(ctx, `SELECT jsonb_set(policy,'{Enabled}',to_jsonb(enabled AND (policy->>'Enabled')::boolean))
+ FROM crypto_settings CROSS JOIN payment_method_settings WHERE method='crypto'`).Scan(&p)
 	return p, err
 }
 func (h *Handler) cryptoReady(ctx context.Context, p CryptoPolicy) bool {

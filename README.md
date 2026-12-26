@@ -160,10 +160,10 @@ See [Mail Center setup and API](docs/mail-center.md) for the optional admin modu
 
 See [Administrative access and migration 137](docs/admin-rbac.md) for the endpoint map, assignment API and rollout.
 
-## Gaming DNS strategy
-
-Apply migration 000138 before this backend. See [domain policy synchronization and rollback](docs/domain-resolution-e2e.md#gaming-strategy).
-
 See the [financial architecture and rollout notes](docs/financial-architecture.md) for staging checks and limitations.
 
 [Crypto checkout API and settlement](docs/crypto-payments.md)
+
+## Gaming DNS strategy
+
+Apply migration 000138 before this backend. See [domain policy synchronization and rollback](docs/domain-resolution-e2e.md#gaming-strategy).

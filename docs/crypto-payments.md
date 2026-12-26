@@ -1,6 +1,6 @@
 # Crypto checkout contract
 
-Migration 148 depends on financial migrations 139–147. Keep both the runtime switch and saved policy off until the exact store, plugin version, address pool, node and compliance controls are reviewed. See the platform crypto operations guide. Credentials are only read from /run/secrets/btcpay_api and /run/secrets/btcpay_webhook. The operator supplies the HTTPS origin, store identifier, private HTTPS RPC endpoint and public address allowlist. WrapLink has no wallet signing function.
+Migration 148 depends on financial migrations 140–147. Keep both the runtime switch and saved policy off until the exact store, plugin version, address pool, node and compliance controls are reviewed. See the platform crypto operations guide. Credentials are only read from /run/secrets/btcpay_api and /run/secrets/btcpay_webhook. The operator supplies the HTTPS origin, store identifier, private HTTPS RPC endpoint and public address allowlist. WrapLink has no wallet signing function.
 
 ## HTTP API
 

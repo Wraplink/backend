@@ -222,7 +222,11 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
 	if err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM financial_report r JOIN financial_attempt a ON a.id=r.id WHERE a.subscription_id=$1 AND r.tax_minor=100 AND r.customer_fee=13 AND r.total_minor=1113)=1 AND (SELECT count(*) FROM payments WHERE subscription_id=$1)=1 AND (SELECT status FROM user_subscriptions WHERE id=$1)='active' AND (SELECT count(*) FROM crypto_audit WHERE invoice_id=$2 AND event='Completed')=1 AND (SELECT count(*) FROM crypto_deliveries WHERE delivery=$3)=1`, sub, id, id.String()).Scan(&ok); err != nil || !ok {
 		t.Fatal("settlement invariant", err)
 	}
-	// A different order cannot claim a transfer already captured on this network.
+	// Factory reset disables the shared method even if a saved policy was enabled.
+ exec("UPDATE payment_method_settings SET enabled=false WHERE method='crypto'")
+ if p,err:=h.policy(ctx);err!=nil||p.Enabled{t.Fatal("reset bypassed",err)}
+ exec("UPDATE payment_method_settings SET enabled=true WHERE method='crypto'")
+ // A different order cannot claim a transfer already captured on this network.
 	second := uuid.New()
 	exec("INSERT INTO user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes) SELECT $1,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes FROM user_subscriptions WHERE id=$2", second, sub)
 	r := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"subscriptionId":"%s","method":"USDT-TRON","currency":"USD"}`, second))).WithContext(requestcontext.WithUserID(ctx, user))
