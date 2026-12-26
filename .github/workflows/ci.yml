@@ -115,3 +115,6 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+      - name: Verify mocked crypto checkout on disposable Postgres
+        run: CRYPTO_TEST_DATABASE_URL="$TEST_DATABASE_URL" go test -count=1 -run "^TestCryptoCheckoutPostgres$" ./internal/payments

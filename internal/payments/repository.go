@@ -293,7 +293,7 @@ func (r *Repository) PaySubscriptionWithWallet(
 	}
 
 	var receiptSubmitted bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM card_transfer_receipts WHERE subscription_id=$1)", subscriptionID).Scan(&receiptSubmitted); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM card_transfer_receipts WHERE subscription_id=$1) OR EXISTS(SELECT FROM crypto_invoices WHERE subscription_id=$1 AND state NOT IN ('Expired','Failed'))", subscriptionID).Scan(&receiptSubmitted); err != nil {
 		return nil, fmt.Errorf("check receipt submission: %w", err)
 	}
 	if receiptSubmitted {

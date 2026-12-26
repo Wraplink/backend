@@ -270,6 +270,7 @@ func main() {
 	supportHandler := support.NewHandler(db)
 	notificationsHandler := notifications.NewHandler(db)
 	paymentsHandler := payments.NewHandler(paymentsService)
+	go paymentsHandler.RunCrypto(ctx)
 	if mailer, ok := emailSender.(interface {
 		SendDiscountEmail(context.Context, string, string, string) error
 	}); ok {

@@ -13,12 +13,19 @@ func (h *Handler) ListPaymentMethods(w http.ResponseWriter,r *http.Request) {
  methods:=map[string]bool{}
  for rows.Next(){var method string;var enabled bool;if err=rows.Scan(&method,&enabled);err!=nil{writeJSONError(w,500,"could not load payment methods");return};methods[method]=enabled}
  if rows.Err()!=nil{writeJSONError(w,500,"could not load payment methods");return}
- writeJSON(w,200,map[string]any{"methods":methods})
+ currency:=""
+ if methods["crypto"]{
+ p,err:=h.policy(r.Context())
+ methods["crypto"]=err==nil && p.Enabled && h.cryptoReady(r.Context(),p)
+ if methods["crypto"]{currency=p.Currency}
+ }
+ writeJSON(w,200,map[string]any{"methods":methods,"cryptoCurrency":currency})
 }
 
 func (h *Handler) AdminSetPaymentMethod(w http.ResponseWriter,r *http.Request) {
  if !h.requireSection(w,r,"methods_update"){return}
  method:=chi.URLParam(r,"method")
+ if method=="crypto"{writeJSONError(w,409,"use crypto configuration");return}
  if method!="card"&&method!="isp"&&method!="crypto"{writeJSONError(w,400,"invalid payment method");return}
  var body struct{Enabled *bool `json:"enabled"`}
  decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,1024));decoder.DisallowUnknownFields()
