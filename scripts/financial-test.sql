@@ -62,6 +62,8 @@ BEGIN
  UPDATE payments SET amount_minor=100 WHERE id=pay;
  INSERT INTO financial_capture VALUES(a,pay,'one');
  BEGIN INSERT INTO financial_capture VALUES(a,pay,'one'); ASSERT false; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN UPDATE payments SET provider_reference='rewritten' WHERE id=pay; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
+ BEGIN UPDATE payments SET idempotency_key='rewritten' WHERE id=pay; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
  BEGIN UPDATE payments SET amount_minor=77 WHERE id=pay; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
  BEGIN UPDATE user_subscriptions SET currency='USD' WHERE id=s; ASSERT false; EXCEPTION WHEN raise_exception THEN NULL; END;
  INSERT INTO financial_settlement VALUES(a,'bank-01','USD',3,1,2);

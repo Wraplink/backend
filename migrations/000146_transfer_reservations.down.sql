@@ -1,4 +1,5 @@
 BEGIN;
+LOCK TABLE financial_reservation IN ACCESS EXCLUSIVE MODE;
 DO $$ BEGIN IF EXISTS(SELECT FROM financial_reservation) THEN RAISE EXCEPTION 'retain initiated payments'; END IF; END $$;
 DROP TRIGGER receipt_finance_insert ON card_transfer_receipts;
 DROP TRIGGER receipt_finance_lock ON card_transfer_receipts;
