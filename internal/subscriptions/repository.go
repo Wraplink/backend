@@ -332,16 +332,24 @@ func (r *Repository) CancelPending(
 		WHERE id = $1
 		  AND user_id = $2
 		  AND status = $4
+          AND NOT EXISTS (SELECT 1 FROM crypto_invoices WHERE subscription_id = $1 AND state NOT IN ('Expired','Failed'))
           AND NOT EXISTS (SELECT 1 FROM card_transfer_receipts WHERE subscription_id = $1 AND status = 'pending_review')
 	`
 
-	tx,err:=r.db.Begin(ctx)
- if err!=nil{return false,err}
- defer tx.Rollback(ctx)
- result, err := tx.Exec(
-        ctx,
-        query,
-        subscriptionID,
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	// Wait for any concurrent checkout reservation before reading its invoice
+	// or receipt in a fresh READ COMMITTED statement.
+	if _, err = tx.Exec(ctx, "SELECT id FROM user_subscriptions WHERE id=$1 AND user_id=$2 FOR UPDATE", subscriptionID, userID); err != nil {
+		return false, fmt.Errorf("lock pending subscription for cancellation: %w", err)
+	}
+	result, err := tx.Exec(
+		ctx,
+		query,
+		subscriptionID,
 		userID,
 		StatusCancelled,
 		StatusPendingPayment,
@@ -350,13 +358,18 @@ func (r *Repository) CancelPending(
 		return false, fmt.Errorf("cancel pending subscription: %w", err)
 	}
 
-	changed:=result.RowsAffected()==1
- if changed&&os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true"{
- if _,err=emailnotifications.EnqueueTx(ctx,tx,userID,"ORDER_CANCELLED",subscriptionID.String(),map[string]any{"subscriptionId":subscriptionID});err!=nil{return false,fmt.Errorf("queue cancellation email: %w",err)}
- }
- if err=tx.Commit(ctx);err!=nil{return false,err}
- return changed,nil
+	changed := result.RowsAffected() == 1
+	if changed && os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED") == "true" {
+		if _, err = emailnotifications.EnqueueTx(ctx, tx, userID, "ORDER_CANCELLED", subscriptionID.String(), map[string]any{"subscriptionId": subscriptionID}); err != nil {
+			return false, fmt.Errorf("queue cancellation email: %w", err)
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return changed, nil
 }
+
 
 // AddUsage is intentionally not exposed through HTTP. The accounting/edge
 // collector can call this method later when traffic deltas are reported.

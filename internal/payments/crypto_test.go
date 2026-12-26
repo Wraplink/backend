@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"backend/internal/requestcontext"
+	"backend/internal/subscriptions"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -209,6 +210,10 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
 		}
 		id = data.ID
 	}
+	orders := subscriptions.NewRepository(db)
+	if changed, err := orders.CancelPending(ctx, user, sub); err != nil || changed {
+		t.Fatal("cancelled a payable invoice", err)
+	}
 	body := fmt.Sprintf(`{"invoiceId":"%s","deliveryId":"%s"}`, id, id)
 	for range 2 {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
@@ -273,6 +278,35 @@ func TestCryptoCheckoutPostgres(t *testing.T) {
 	}
 	if err = db.QueryRow(ctx, "SELECT state='Manual Review' FROM crypto_invoices WHERE id=$1", id).Scan(&ok); err != nil || !ok {
 		t.Fatal("reorg", err)
+	}
+	if changed, err := orders.CancelPending(ctx, user, second); err != nil || changed {
+		t.Fatal("cancelled a disputed invoice", err)
+	}
+	for _, step := range []struct {
+		amount int
+		want   string
+	}{{300, "Manual Review"}, {538, "Refunded"}} {
+		exec("INSERT INTO financial_refund(attempt_id,reference,currency,amount_minor) SELECT id,$2,'USD',$3 FROM financial_attempt WHERE subscription_id=$1", sub, uuid.NewString(), step.amount)
+		var state string
+		if err = db.QueryRow(ctx, "SELECT state FROM crypto_invoices WHERE id=$1", id).Scan(&state); err != nil || state != step.want {
+			t.Fatalf("refund state %s: %v", state, err)
+		}
+	}
+	if err = db.QueryRow(ctx, "SELECT count(*)=1 FROM crypto_audit WHERE invoice_id=$1 AND event='Refunded'", id).Scan(&ok); err != nil || !ok {
+		t.Fatal("refund audit", err)
+	}
+	third := uuid.New()
+	exec("INSERT INTO user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes) SELECT $1,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes FROM user_subscriptions WHERE id=$2", third, second)
+	order, _, err := h.reserve(ctx, user, third, "", testPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE crypto_invoices SET state='Expired' WHERE id=$1", uuid.MustParse(order.ID))
+	if changed, err := orders.CancelPending(ctx, user, third); err != nil || !changed {
+		t.Fatal("expired order cancellation", err)
+	}
+	if changed, err := orders.CancelPending(ctx, user, third); err != nil || changed {
+		t.Fatal("duplicate cancellation", err)
 	}
 }
 
