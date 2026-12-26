@@ -33,6 +33,9 @@ func TestEdgeLoadPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Exercise the planner with pre-burst statistics. The previous join
+	// could rescan the entitlement for every newly inserted subscription.
+	exec("ANALYZE user_subscriptions")
 	const n = 1000
 	ids := make([]string, n)
 	ips := make([]string, n)

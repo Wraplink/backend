@@ -115,15 +115,19 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	// Serialize first use and failover against other controllers and revocation.
 	var settings EdgeSettings
+	// Keep the unique grant as the driving lookup. With stale statistics a
+	// flattened join can scan every subscription and recheck this grant for
+	// each row. Scalar checks are keyed by this grant and NULL fails closed.
 	err = tx.QueryRow(ctx, `SELECT p.edge_settings FROM network_entitlements e
- JOIN user_subscriptions s ON s.id=e.subscription_id JOIN users u ON u.id=e.user_id
- LEFT JOIN user_connection_modes m ON m.user_id=e.user_id
  CROSS JOIN network_domain_policy_revision p
  WHERE p.singleton AND p.revision=$1 AND e.id=$2 AND e.client_ip=$3::inet
- AND e.status='active' AND network_live(e.last_activity_at) AND u.account_status='active'
- AND s.status='active' AND s.starts_at<=now() AND s.expires_at>now()
- AND (s.unlimited_bandwidth OR s.used_bytes<s.data_limit_bytes)
- AND coalesce(m.mode,'gaming')=$4 FOR UPDATE OF e`, in.Revision, in.Entitlement, in.IP, in.Mode).Scan(&settings)
+ AND e.status='active' AND network_live(e.last_activity_at)
+ AND (SELECT u.account_status='active' FROM users u WHERE u.id=e.user_id)
+ AND (SELECT s.status='active' AND s.starts_at<=now() AND s.expires_at>now()
+      AND (s.unlimited_bandwidth OR s.used_bytes<s.data_limit_bytes)
+      FROM user_subscriptions s WHERE s.id=e.subscription_id)
+ AND coalesce((SELECT m.mode FROM user_connection_modes m WHERE m.user_id=e.user_id),'gaming')=$4
+ FOR UPDATE OF e`, in.Revision, in.Entitlement, in.IP, in.Mode).Scan(&settings)
 	if err != nil || !settings.Enabled {
 		unavailable()
 		return
