@@ -41,3 +41,5 @@ Pending proceeds through Detected and Confirming to Confirmed and Completed. The
 The TRON mainnet adapter verifies chain ID, allowlisted address, token contract, Transfer logs, indexed recipient, receipt status, canonical block hash and timestamp, exact atomic units and the lowest confirmation count. Transaction hashes are claimed once per network across invoices. A signed callback is only a wake-up. Reconciliation fetches Greenfield and RPC data independently. Unknown ID formats fail closed. No support is enabled for TON, ERC20, BTC, ETH or USDC.
 
 Run go test ./... and go vet ./... offline with cached modules. Set CRYPTO_TEST_DATABASE_URL only on an isolated migrated test database. TestCryptoCheckoutPostgres changes finance settings and writes fixtures. The mock gateway and RPC tests send no funds.
+
+Pending orders can be cancelled only after any crypto invoices have expired or failed and no card receipt awaits review. Do not cancel a disputed or still-payable invoice. Reconcile it first. Partial refund records retain the invoice state. Recording the full captured amount marks it Refunded and writes one audit event. No transfer is initiated.
