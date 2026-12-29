@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -213,6 +214,22 @@ func (r *Repository) PaySubscriptionWithWallet(
 	subscriptionID uuid.UUID,
 	idempotencyKey string,
 ) (*PaymentResult, error) {
+	// Retry only a known serialization abort, after rollback. Each fresh
+	// snapshot rechecks the key so a concurrent winner is returned once.
+	for attempt := 1; ; attempt++ {
+		result, err := r.payWalletAttempt(ctx, userID, subscriptionID, idempotencyKey)
+		var pgErr *pgconn.PgError
+		if attempt >= 3 || ctx.Err() != nil || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
+			return result, err
+		}
+	}
+}
+
+func (r *Repository) payWalletAttempt(
+	ctx context.Context,
+	userID, subscriptionID uuid.UUID,
+	idempotencyKey string,
+) (*PaymentResult, error) {
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return nil, fmt.Errorf("begin wallet payment: %w", err)
@@ -410,32 +427,24 @@ func (r *Repository) PaySubscriptionWithWallet(
 		}
 	}
 
-	result := &PaymentResult{
-		Payment:            payment,
-		SubscriptionID:     subscriptionID,
-		SubscriptionStatus: "confirmed",
-	}
-
-	err = tx.QueryRow(
-		ctx,
-		`UPDATE user_subscriptions
-		 SET status = 'confirmed', updated_at = now()
-		 WHERE id = $1
-		   AND user_id = $2
-		   AND status = 'pending_payment'
-		 RETURNING starts_at, expires_at`,
-		subscriptionID,
-		userID,
-	).Scan(&result.StartsAt, &result.ExpiresAt)
+	// Confirmation queues the purchase. Dates exist only after promotion,
+	// and remain NULL while another subscription is active.
+	tag, err := tx.Exec(ctx, `UPDATE user_subscriptions
+		SET status = 'confirmed', updated_at = now()
+		WHERE id = $1 AND user_id = $2 AND status = 'pending_payment'`, subscriptionID, userID)
 	if err != nil {
-		return nil, fmt.Errorf("activate paid subscription: %w", err)
+		return nil, fmt.Errorf("confirm paid subscription: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrSubscriptionNotPending
 	}
 
 	if _, err := tx.Exec(ctx, "SELECT promote_user_subscription($1)", userID); err != nil {
 		return nil, fmt.Errorf("promote confirmed subscription: %w", err)
 	}
-	if err := tx.QueryRow(ctx, "SELECT status, starts_at, expires_at FROM user_subscriptions WHERE id=$1", subscriptionID).Scan(&result.SubscriptionStatus, &result.StartsAt, &result.ExpiresAt); err != nil {
-		return nil, fmt.Errorf("load confirmed subscription: %w", err)
+	result, err := loadPaymentResult(ctx, tx, payment, subscriptionID)
+	if err != nil {
+		return nil, err
 	}
 	if os.Getenv("WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED")=="true" {
  payload:=map[string]any{"paymentId":payment.ID}
