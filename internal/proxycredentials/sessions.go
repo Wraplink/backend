@@ -55,7 +55,7 @@ func (s Store) ReportSession(ctx context.Context, node string, v SessionReport) 
  JOIN users u ON u.id=c.user_id
  WHERE r.node_id=$1 AND r.id=$8 AND (r.tunnel_id IS NULL OR r.tunnel_id::text=$2) AND (c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM network_entitlements e
  WHERE e.id=c.entitlement_id AND e.client_ip=$3::inet))
- AND ($7 OR ((c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
+ AND ($7 OR ((c.proxy_node_id=$1 AND EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
  WHERE a.id=c.id AND a.subscription_id=sub.id)) AND c.revoked_at IS NULL AND u.account_status='active' AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now() AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)))
  ON CONFLICT(agent_id,agent_session_id) DO UPDATE SET last_activity_at=CASE WHEN EXCLUDED.upload_bytes>network_sessions.upload_bytes OR EXCLUDED.download_bytes>network_sessions.download_bytes THEN GREATEST(network_sessions.last_activity_at,EXCLUDED.last_activity_at) ELSE network_sessions.last_activity_at END,last_report_at=GREATEST(network_sessions.last_report_at,now()),upload_bytes=EXCLUDED.upload_bytes,download_bytes=EXCLUDED.download_bytes,state=EXCLUDED.state,disconnected_at=COALESCE(network_sessions.disconnected_at,EXCLUDED.disconnected_at)
  WHERE network_sessions.mode='proxy' AND network_sessions.protocol=EXCLUDED.protocol AND (network_sessions.state='online' OR ($7 AND network_sessions.state='disconnected'))

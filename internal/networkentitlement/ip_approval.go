@@ -49,12 +49,12 @@ func (h *Handler) CreateIPApproval(w http.ResponseWriter, r *http.Request) {
 
 	approval := ipApproval{ID: uuid.New(), ClientIP: addr.Unmap().String()}
 	err = h.service.repository.db.QueryRow(r.Context(), `
-		INSERT INTO network_ip_approvals (user_id, id, client_ip, expires_at)
-		VALUES ($1, $2, $3::inet, clock_timestamp() + interval '10 minutes')
+		INSERT INTO network_ip_approvals (user_id, id, client_ip, expires_at,proxy_node_id,proxy_protocol)
+		VALUES ($1, $2, $3::inet, clock_timestamp() + interval '10 minutes',$4,$5)
 		ON CONFLICT (user_id) DO UPDATE SET
-			id = EXCLUDED.id, client_ip = EXCLUDED.client_ip,
+			id = EXCLUDED.id, client_ip = EXCLUDED.client_ip,proxy_node_id=EXCLUDED.proxy_node_id,proxy_protocol=EXCLUDED.proxy_protocol,
 			expires_at = clock_timestamp() + interval '10 minutes'
-		RETURNING expires_at`, userID, approval.ID, approval.ClientIP).Scan(&approval.ExpiresAt)
+		RETURNING expires_at`, userID, approval.ID, approval.ClientIP, r.URL.Query().Get("proxyNode"), r.URL.Query().Get("proxyProtocol")).Scan(&approval.ExpiresAt)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "could not create IP approval")
 		return
@@ -102,11 +102,11 @@ func decodeApprovalRequest(w http.ResponseWriter, r *http.Request, input any) bo
 	return false
 }
 
-func consumeIPApproval(ctx context.Context, tx pgx.Tx, userID, approvalID uuid.UUID, detectedIP string) error {
+func consumeIPApproval(ctx context.Context, tx pgx.Tx, userID, approvalID uuid.UUID, detectedIP string, selection *ProxySelection) error {
 	var requestedIP string
 	err := tx.QueryRow(ctx, `DELETE FROM network_ip_approvals
 		WHERE user_id = $1 AND id = $2 AND expires_at > clock_timestamp()
-		RETURNING host(client_ip)`, userID, approvalID).Scan(&requestedIP)
+		RETURNING host(client_ip),COALESCE(proxy_node_id,''),COALESCE(proxy_protocol,'')`, userID, approvalID).Scan(&requestedIP, &selection.Node, &selection.Protocol)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errIPApprovalUnavailable
 	}

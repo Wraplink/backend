@@ -82,11 +82,11 @@ func (s Store) reserve(ctx context.Context, node string, credential uuid.UUID, r
  FROM proxy_credentials c JOIN users u ON u.id=c.user_id JOIN user_subscriptions sub ON sub.user_id=u.id
  WHERE c.id=$1 AND c.revoked_at IS NULL AND u.account_status='active'
  AND ($2='00000000-0000-0000-0000-000000000000'::uuid OR sub.id=$2)
- AND (c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
+ AND (c.proxy_node_id=$3 AND EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
    WHERE a.id=c.id AND a.subscription_id=sub.id))
  AND sub.status='active'  AND sub.starts_at<=now() AND sub.expires_at>now()
  AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
- ORDER BY sub.starts_at DESC LIMIT 1 FOR UPDATE OF sub`, credential, subscription).Scan(&out.SubscriptionID, &unlimited, &remaining, &out.ExpiresAt)
+ ORDER BY sub.starts_at DESC LIMIT 1 FOR UPDATE OF sub`, credential, subscription, node).Scan(&out.SubscriptionID, &unlimited, &remaining, &out.ExpiresAt)
 	if err != nil {
 		return Reservation{}, err
 	}
@@ -159,7 +159,7 @@ func (s Store) Activate(ctx context.Context, node string, id uuid.UUID) error {
 			WHERE c.revoked_at IS NULL AND u.account_status='active'
 			AND sub.status='active' AND sub.expires_at>clock_timestamp()
 			AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
-			AND (c.entitlement_id IS NULL OR EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
+			AND (c.proxy_node_id=$2 AND EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a
 				WHERE a.id=c.id AND a.subscription_id=sub.id))
 			AND NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=t.node_id AND n.proxy_disabled)
 			AND t.tunnel_id=proxy_usage_reservations.tunnel_id AND t.node_id=$2 AND t.expires_at>clock_timestamp()))`, id, node)

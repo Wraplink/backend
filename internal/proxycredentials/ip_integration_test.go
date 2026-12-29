@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"backend/internal/networkentitlement"
 	"backend/internal/requestcontext"
@@ -55,6 +56,8 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 		}
 		defer pool.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", id)
 	}
+	stop := testPoll(store, node)
+	defer stop()
 	plan, first, competitor, subscription, secondSub := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	defer pool.Exec(context.Background(), "DELETE FROM plans WHERE id=$1", plan)
 	defer pool.Exec(context.Background(), "DELETE FROM users WHERE id=ANY($1)", []uuid.UUID{first, competitor})
@@ -77,6 +80,7 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	ip := netip.MustParseAddr("2001:4860:" + strings.Join(section[:], ":"))
 	activate := func(user uuid.UUID) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.URL.RawQuery = "proxyNode=" + node
 		r.RemoteAddr = "127.0.0.1:7777"
 		r.Header.Set("X-Forwarded-For", ip.String())
 		r = r.WithContext(requestcontext.WithUserID(r.Context(), user))
@@ -86,7 +90,7 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	}
 	authIP := func(nodeID, address string, want int) Grant {
 		t.Helper()
-		raw, _ := json.Marshal(map[string]string{"node_id": nodeID, "client_ip": address})
+		raw, _ := json.Marshal(map[string]string{"node_id": nodeID, "client_ip": address, "authorization": "session-ip"})
 		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
 		r.Header.Set("Authorization", "Bearer "+tokens[nodeID])
 		w := httptest.NewRecorder()
@@ -129,16 +133,13 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	if grant.UserID != first || grant.SubscriptionID != subscription {
 		t.Fatalf("wrong network owner: %+v", grant)
 	}
-	remote := authIP(second, ip.String(), http.StatusOK)
-	if remote.CredentialID != grant.CredentialID || remote.TunnelID == grant.TunnelID {
-		t.Fatal("nodes did not share the same authorization with isolated tickets")
-	}
+	authIP(second, ip.String(), http.StatusUnauthorized)
 	authIP(node, "192.0.2.1", http.StatusUnauthorized)
 
 	// Even a 100 ms overrun of the IP idle limit invalidates the grant.
 	exec("UPDATE network_entitlements SET last_activity_at=now()-interval '120 minutes 100 milliseconds' WHERE subscription_id=$1", subscription)
 	authIP(node, ip.String(), http.StatusUnauthorized)
-	if _, err := store.renewTicket(ctx, second, remote.TunnelID, remote.Ticket); err == nil {
+	if _, err := store.renewTicket(ctx, node, grant.TunnelID, grant.Ticket); err == nil {
 		t.Fatal("session skew tolerance extended IP authorization")
 	}
 	exec("UPDATE network_entitlements SET last_activity_at=now() WHERE subscription_id=$1", subscription)
@@ -159,7 +160,7 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	authIP(node, ip.String(), http.StatusUnauthorized)
-	if _, err := store.renewTicket(ctx, second, remote.TunnelID, remote.Ticket); err == nil {
+	if _, err := store.renewTicket(ctx, node, grant.TunnelID, grant.Ticket); err == nil {
 		t.Fatal("revoked tunnel renewed on second node")
 	}
 	if err := store.Activate(ctx, node, proxy.ID); err == nil {
@@ -209,10 +210,30 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	}
 	exec("UPDATE network_agent_health SET proxy_disabled=true WHERE id=$1", node)
 	authIP(node, ip.String(), http.StatusUnauthorized)
-	authIP(second, ip.String(), http.StatusOK)
+	authIP(second, ip.String(), http.StatusUnauthorized)
 	exec("UPDATE user_subscriptions SET expires_at=now() WHERE id=$1", subscription)
 	authIP(second, ip.String(), http.StatusUnauthorized)
-	if _, err := repo.Activate(ctx, first, ip.AsSlice(), uuid.Nil); !errors.Is(err, networkentitlement.ErrNoUsableSubscription) {
+	if _, err := repo.Activate(ctx, first, ip.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: second}); !errors.Is(err, networkentitlement.ErrNoUsableSubscription) {
 		t.Fatalf("expired activation: %v", err)
 	}
+}
+
+func testPoll(s Store, node string) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(25 * time.Millisecond):
+				ids, err := s.pending(ctx, node)
+				if err == nil && len(ids) > 0 {
+					_ = s.apply(ctx, node, ids)
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }

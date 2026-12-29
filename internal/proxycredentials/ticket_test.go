@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant) {
+func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant, ip string) {
 	t.Helper()
 	ctx := t.Context()
 	ticket, err := s.issueTicket(ctx, node, g)
@@ -53,7 +53,7 @@ func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report := SessionReport{SessionID: closing.TunnelID, ReservationID: reservation.ID, ClientIP: "192.0.2.9", ConnectedAt: time.Now().UTC().Truncate(time.Microsecond), Closed: true}
+	report := SessionReport{SessionID: closing.TunnelID, ReservationID: reservation.ID, ClientIP: ip, ConnectedAt: time.Now().UTC().Truncate(time.Microsecond), Closed: true}
 	if err = s.ReportSession(ctx, node, report); err != nil {
 		t.Fatal(err)
 	}
@@ -69,12 +69,12 @@ func verifyTunnelTickets(t *testing.T, s Store, node string, g Grant) {
 		0, 80 * time.Millisecond, 84655 * time.Microsecond, 100 * time.Millisecond,
 	} {
 		t.Run("session-clock/"+offset.String(), func(t *testing.T) {
-			verifySessionClock(t, s, node, g, offset)
+			verifySessionClock(t, s, node, g, offset, ip)
 		})
 	}
 }
 
-func verifySessionClock(t *testing.T, s Store, node string, g Grant, offset time.Duration) {
+func verifySessionClock(t *testing.T, s Store, node string, g Grant, offset time.Duration, ip string) {
 	ctx := t.Context()
 	closing, err := s.issueTicket(ctx, node, g)
 	if err != nil {
@@ -94,7 +94,7 @@ func verifySessionClock(t *testing.T, s Store, node string, g Grant, offset time
 	if offset < 0 {
 		connected = created.Add(offset)
 	}
-	report := SessionReport{SessionID: closing.TunnelID, ReservationID: reservation.ID, ClientIP: "192.0.2.9", ConnectedAt: connected}
+	report := SessionReport{SessionID: closing.TunnelID, ReservationID: reservation.ID, ClientIP: ip, ConnectedAt: connected}
 	for _, closed := range []bool{false, false, true, true} {
 		report.Closed = closed
 		if err := s.ReportSession(ctx, node, report); err != nil {

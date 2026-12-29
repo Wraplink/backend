@@ -79,7 +79,7 @@ func (h *Handler) activate(w http.ResponseWriter, r *http.Request, userID uuid.U
 		r.Context(),
 		userID,
 		clientIP,
-		approvalID,
+		approvalID, ProxySelection{Node: r.URL.Query().Get("proxyNode"), Protocol: r.URL.Query().Get("proxyProtocol")},
 	)
 	if err != nil {
 		switch {
