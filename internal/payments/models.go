@@ -62,6 +62,6 @@ type PaymentResult struct {
 	Payment            Payment   `json:"payment"`
 	SubscriptionID     uuid.UUID `json:"subscriptionId"`
 	SubscriptionStatus string    `json:"subscriptionStatus"`
-	StartsAt           time.Time `json:"startsAt"`
-	ExpiresAt          time.Time `json:"expiresAt"`
+	StartsAt           *time.Time `json:"startsAt"`
+	ExpiresAt          *time.Time `json:"expiresAt"`
 }
