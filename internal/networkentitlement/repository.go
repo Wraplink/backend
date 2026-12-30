@@ -41,11 +41,16 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 
 // Activate retries transactions aborted by PostgreSQL concurrency control.
 // Every attempt uses a fresh serializable transaction and reacquires IP locks.
+type ProxySelection struct {
+	Node, Protocol string
+}
+
 func (r *Repository) Activate(
 	ctx context.Context,
 	userID uuid.UUID,
 	clientIP net.IP,
 	approvalID uuid.UUID,
+	selected ...ProxySelection,
 ) (*Entitlement, error) {
 	const maxAttempts = 3
 	var result *Entitlement
@@ -54,7 +59,10 @@ func (r *Repository) Activate(
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
-		result, err = r.activateOnce(ctx, userID, clientIP, approvalID)
+		result, err = r.activateOnce(ctx, userID, clientIP, approvalID, selected...)
+		if err == nil && result.ProxyNode != "" {
+			return r.awaitBinding(ctx, result)
+		}
 		if err == nil || !isRetryableTransactionError(err) || attempt == maxAttempts-1 {
 			return result, err
 		}
@@ -79,6 +87,7 @@ func (r *Repository) activateOnce(
 	userID uuid.UUID,
 	clientIP net.IP,
 	approvalID uuid.UUID,
+	selected ...ProxySelection,
 ) (*Entitlement, error) {
 	if clientIP.To16() == nil {
 		return nil, ErrInvalidClientIP
@@ -128,18 +137,31 @@ func (r *Repository) activateOnce(
 	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT mode FROM user_connection_modes WHERE user_id=$1),'gaming')`, userID).Scan(&mode); err != nil {
 		return nil, err
 	}
-	if mode == ConnectionModeProxy {
-		var ready bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ready_proxy_ip_nodes)`).Scan(&ready); err != nil {
+	var selection ProxySelection
+	if len(selected) > 0 {
+		selection = selected[0]
+	}
+	if approvalID != uuid.Nil {
+		if err := consumeIPApproval(ctx, tx, userID, approvalID, clientIP.String(), &selection); err != nil {
 			return nil, err
 		}
-		if !ready {
+	}
+	var node string
+	if mode == ConnectionModeProxy {
+		if selection.Node == "" {
 			return nil, ErrProxyUnavailable
 		}
-	}
-
-	if approvalID != uuid.Nil {
-		if err := consumeIPApproval(ctx, tx, userID, approvalID, clientIP.String()); err != nil {
+		// TLS is mandatory on registered proxies. Optional plaintext ports must match live advertisements.
+		err := tx.QueryRow(ctx, `SELECT n.id FROM ready_proxy_ip_nodes n JOIN network_agent_health h ON h.id=n.id
+ LEFT JOIN proxy_node_endpoints e ON e.node_id=n.id
+ WHERE n.id=$1 AND CASE $2::text
+ WHEN 'http' THEN h.proxy_http_port>0 AND (e.node_id IS NULL OR e.http_port=h.proxy_http_port)
+ WHEN 'plain' THEN h.proxy_socks5_port>0 AND (e.node_id IS NULL OR (e.public_ipv4 IS NOT NULL AND h.proxy_socks5_port NOT IN(e.https_port,e.socks_port,e.http_port)))
+ WHEN 'tls' THEN true WHEN 'https' THEN true ELSE false END`, selection.Node, selection.Protocol).Scan(&node)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrProxyUnavailable
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -190,8 +212,9 @@ func (r *Repository) activateOnce(
 		existing.StartsAt = subscription.StartsAt
 		existing.ExpiresAt = subscription.ExpiresAt
 
+		existing.ProxyNode, existing.ProxyProtocol = node, selection.Protocol
 		existing.ConnectionMode = mode
-		if err := bindProxyIP(ctx, tx, mode, userID, existing.ID); err != nil {
+		if err := bindProxyIP(ctx, tx, mode, node, selection.Protocol, userID, existing.ID); err != nil {
 			return nil, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -265,8 +288,9 @@ func (r *Repository) activateOnce(
 	result.StartsAt = subscription.StartsAt
 	result.ExpiresAt = subscription.ExpiresAt
 
+	result.ProxyNode, result.ProxyProtocol = node, selection.Protocol
 	result.ConnectionMode = mode
-	if err := bindProxyIP(ctx, tx, mode, userID, result.ID); err != nil {
+	if err := bindProxyIP(ctx, tx, mode, node, selection.Protocol, userID, result.ID); err != nil {
 		return nil, err
 	}
 
@@ -312,8 +336,7 @@ func (r *Repository) Current(
 				 AND (s.unlimited_bandwidth OR s.used_bytes < s.data_limit_bytes)
                  AND network_live(e.last_activity_at)
                  AND (COALESCE(m.mode,'gaming') <> 'proxy' OR (
-                    EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a WHERE a.entitlement_id=e.id)
-                    AND EXISTS (SELECT 1 FROM ready_proxy_ip_nodes)
+                    EXISTS (SELECT 1 FROM active_proxy_ip_authorizations a JOIN proxy_credentials c ON c.id=a.id JOIN ready_proxy_ip_nodes n ON n.id=c.proxy_node_id WHERE a.entitlement_id=e.id)
                  ))
 				THEN 'active'
 				ELSE 'inactive'
@@ -326,8 +349,8 @@ func (r *Repository) Current(
 			CASE WHEN s.unlimited_bandwidth THEN 0 ELSE GREATEST(s.data_limit_bytes - s.used_bytes, 0) END,
 			s.starts_at,
 			s.expires_at,
-			e.activated_at
-		FROM network_entitlements e
+			e.activated_at,COALESCE((SELECT proxy_protocol FROM proxy_credentials c WHERE c.entitlement_id=e.id AND c.revoked_at IS NULL),''),COALESCE((SELECT proxy_node_id FROM proxy_credentials c WHERE c.entitlement_id=e.id AND c.revoked_at IS NULL),'')
+ FROM network_entitlements e
 		JOIN user_subscriptions s ON s.id = e.subscription_id
 		LEFT JOIN user_connection_modes m ON m.user_id = e.user_id
 		WHERE e.user_id = $1
@@ -350,7 +373,7 @@ func (r *Repository) Current(
 		&result.RemainingBytes,
 		&result.StartsAt,
 		&result.ExpiresAt,
-		&result.ActivatedAt,
+		&result.ActivatedAt, &result.ProxyProtocol, &result.ProxyNode,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrEntitlementNotFound
@@ -433,13 +456,16 @@ func (r *Repository) deactivateOnce(ctx context.Context, userID uuid.UUID) error
 
 // bindProxyIP creates an internal identity for the existing tunnel and quota ledger.
 // Credential login excludes these identities.
-func bindProxyIP(ctx context.Context, tx pgx.Tx, mode ConnectionMode, user, entitlement uuid.UUID) error {
+func bindProxyIP(ctx context.Context, tx pgx.Tx, mode ConnectionMode, node, protocol string, user, entitlement uuid.UUID) error {
 	if mode != ConnectionModeProxy {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO proxy_credentials(id,user_id,secret_hash,entitlement_id)
-		VALUES($1,$2,decode(repeat('00',32),'hex'),$3)
-		ON CONFLICT (entitlement_id) WHERE entitlement_id IS NOT NULL AND revoked_at IS NULL DO NOTHING`, uuid.New(), user, entitlement)
+	if _, err := tx.Exec(ctx, `UPDATE proxy_credentials SET revoked_at=now() WHERE entitlement_id=$1 AND revoked_at IS NULL AND (proxy_node_id IS DISTINCT FROM $2 OR proxy_protocol IS DISTINCT FROM $3 OR (applied_at IS NULL AND created_at<=now()-interval '6 seconds'))`, entitlement, node, protocol); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO proxy_credentials(id,user_id,secret_hash,entitlement_id,proxy_node_id,proxy_protocol)
+		VALUES($1,$2,decode(repeat('00',32),'hex'),$3,$4,$5)
+		ON CONFLICT (entitlement_id) WHERE entitlement_id IS NOT NULL AND revoked_at IS NULL DO NOTHING`, uuid.New(), user, entitlement, node, protocol)
 	return err
 }
 
@@ -702,4 +728,26 @@ func isClientIPConflict(err error) bool {
 	}
 	return pgErr.Code == "23505" &&
 		pgErr.ConstraintName == "uq_network_entitlements_client_ip_active"
+}
+
+func (r *Repository) awaitBinding(ctx context.Context, e *Entitlement) (*Entitlement, error) {
+	wait, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(150 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var ready bool
+		err := r.db.QueryRow(wait, `SELECT EXISTS(SELECT FROM active_proxy_ip_authorizations a JOIN ready_proxy_ip_nodes n ON n.id=c.proxy_node_id WHERE a.id=c.id) FROM proxy_credentials c WHERE c.entitlement_id=$1 AND c.proxy_node_id=$2 AND c.proxy_protocol=$3 AND c.revoked_at IS NULL AND (applied_at IS NOT NULL OR created_at>clock_timestamp()-interval '6 seconds')`, e.ID, e.ProxyNode, e.ProxyProtocol).Scan(&ready)
+		if err != nil {
+			return nil, ErrProxyUnavailable
+		}
+		if ready {
+			return e, nil
+		}
+		select {
+		case <-wait.Done():
+			return nil, ErrProxyUnavailable
+		case <-ticker.C:
+		}
+	}
 }

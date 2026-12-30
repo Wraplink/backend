@@ -13,9 +13,9 @@ import (
 	"backend/internal/networksessions"
 	"backend/internal/notifications"
 	"backend/internal/payments"
-	"backend/internal/requestcontext"
 	"backend/internal/plans"
 	"backend/internal/proxycredentials"
+	"backend/internal/requestcontext"
 	"backend/internal/routeinventory"
 	"backend/internal/security"
 	"backend/internal/slackreport"
@@ -95,11 +95,7 @@ func NewRouter(
 	r.Use(security.SecurityHeaders)
 	if proxyHandler != nil {
 		limiter := security.NewRateLimiter(600, time.Minute)
-		userLimiter := security.NewRateLimiter(10, time.Minute)
 		r.With(limiter.Middleware(func(*http.Request) string { return "proxy-auth" })).Post("/api/v1/internal/network/proxy/authenticate", proxyHandler.Authenticate)
-		r.With(requireAuthMiddleware, userLimiter.Middleware(func(*http.Request) string { return "proxy-credentials" })).Post("/api/v1/me/proxy/credentials", proxyHandler.Rotate)
-		r.With(requireAuthMiddleware, userLimiter.Middleware(func(*http.Request) string { return "proxy-credentials" })).Put("/api/v1/me/proxy/credentials", proxyHandler.SaveCustom)
-		r.With(requireAuthMiddleware).Delete("/api/v1/me/proxy/credentials", proxyHandler.Revoke)
 		r.With(requireAuthMiddleware).Get("/api/v1/me/proxy/nodes", proxyHandler.Nodes)
 		r.Post("/api/v1/internal/network/proxy/renew", proxyHandler.Renew)
 		r.Post("/api/v1/internal/network/proxy/usage/reserve", proxyHandler.ReserveUsage)
@@ -109,6 +105,7 @@ func NewRouter(
 		r.Post("/api/v1/internal/network/proxy/nodes/register", proxyHandler.RegisterNode)
 		r.Post("/api/v1/internal/network/proxy/sessions/report", proxyHandler.ReportSession)
 		r.Post("/api/v1/internal/network/proxy/sessions/commands", proxyHandler.Commands)
+		r.Post("/api/v1/internal/network/proxy/sessions/applied", proxyHandler.ApplyBindings)
 		r.Post("/api/v1/internal/network/proxy/sessions/ack", proxyHandler.Acknowledge)
 	}
 	ledger := registerEdgeAccounting(r, proxyHandler, agentHandler)

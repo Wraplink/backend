@@ -41,7 +41,7 @@ const activeSessionPredicate = `s.state='online'
    JOIN user_subscriptions sub ON sub.user_id=u.id
    WHERE c.id=s.proxy_credential_id AND c.user_id=s.user_id AND sub.id=s.subscription_id
    AND c.revoked_at IS NULL AND u.account_status='active'
-   AND (c.entitlement_id IS NULL OR EXISTS (SELECT FROM active_proxy_ip_authorizations a WHERE a.id=c.id))
+   AND (c.entitlement_id IS NOT NULL AND EXISTS (SELECT FROM active_proxy_ip_authorizations a WHERE a.id=c.id))
    AND sub.status='active' AND sub.starts_at<=now() AND sub.expires_at>now()
    AND (sub.unlimited_bandwidth OR sub.used_bytes<sub.data_limit_bytes)
   )) OR (s.mode<>'proxy' AND EXISTS (

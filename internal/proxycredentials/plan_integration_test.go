@@ -59,13 +59,6 @@ func TestFreeAndStarterPlanProxyAllowancePostgres(t *testing.T) {
 				if err != nil || claim.PlanID != plan {
 					t.Fatalf("reserve starter offer: %+v %v", claim, err)
 				}
-				pendingCredential, err := store.Rotate(ctx, user)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := store.Validate(ctx, pendingCredential.ID.String(), pendingCredential.Password); err == nil {
-					t.Fatal("reserved starter offer granted Proxy access before activation")
-				}
 				active, err := (starterpolicy.ActivationStore{DB: db}).Activate(ctx, user, claim.ClaimID)
 				if err != nil {
 					t.Fatal(err)
@@ -73,23 +66,21 @@ func TestFreeAndStarterPlanProxyAllowancePostgres(t *testing.T) {
 				subscription = active.SubscriptionID
 			}
 
-			credential, err := store.Rotate(ctx, user)
-			if err != nil {
-				t.Fatal(err)
-			}
-			grant, err := store.Validate(ctx, credential.ID.String(), credential.Password)
-			if err != nil || grant.SubscriptionID != subscription {
+			node := "proxy-" + uuid.NewString()
+			defer db.Exec(ctx, "DELETE FROM network_agent_health WHERE id=$1", node)
+			grant := testBinding(t, store, user, node, "2001:db8::"+user.String()[:4])
+			if grant.SubscriptionID != subscription {
 				t.Fatalf("active %s plan lacks Proxy access: %+v %v", source, grant, err)
 			}
-			node := "proxy-plan-test"
-			allowance, err := store.Reserve(ctx, node, credential.ID, 150, uuid.New())
+
+			allowance, err := store.Reserve(ctx, node, grant.CredentialID, 150, uuid.New())
 			if err != nil || allowance.Bytes != 100 || allowance.Unlimited {
 				t.Fatalf("wrong %s allowance: %+v %v", source, allowance, err)
 			}
 			if err := store.Settle(ctx, node, allowance.ID, 70, 30); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.Reserve(ctx, node, credential.ID, 1, uuid.New()); err == nil {
+			if _, err := store.Reserve(ctx, node, grant.CredentialID, 1, uuid.New()); err == nil {
 				t.Fatalf("exhausted %s plan granted extra traffic", source)
 			}
 		})

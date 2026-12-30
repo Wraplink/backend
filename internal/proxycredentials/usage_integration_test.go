@@ -1,10 +1,12 @@
 package proxycredentials
 
 import (
+	"backend/internal/networkentitlement"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -68,29 +70,10 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		RETURNING id`, user, plan, code).Scan(&subscription); err != nil {
 		t.Fatal(err)
 	}
-	testCustomCredentials(t, ctx, store, user)
-	credential, err := store.Rotate(ctx, user)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A password grant must work before any IP entitlement exists.
-	verifiedGrant, err := store.Validate(ctx, credential.ID.String(), credential.Password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RegisterNode(ctx, node, "test", 32); err != nil {
-		t.Fatal(err)
-	}
-	verifyTunnelTickets(t, store, node, verifiedGrant)
 	ip := fmt.Sprintf("2001:db8:%x:%x:%x:%x:%x:%x", user[0:2], user[2:4], user[4:6], user[6:8], user[8:10], user[10:12])
-	if _, err := db.Exec(ctx, `INSERT INTO network_entitlements(user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
-		VALUES($1,$2,$3,'active',now(),now())`, user, subscription, ip); err != nil {
-		t.Fatal(err)
-	}
-	// An active IP entitlement must never rescue a wrong password.
-	if grant, err := store.Validate(ctx, credential.ID.String(), "!"+credential.Password[1:]); err == nil || grant.Allowed {
-		t.Fatal("invalid credentials accepted with active IP entitlement")
-	}
+	verifiedGrant := testBinding(t, store, user, node, ip)
+	credential := struct{ ID uuid.UUID }{verifiedGrant.CredentialID}
+	verifyTunnelTickets(t, store, node, verifiedGrant, ip)
 	routeAgent := "route-" + uuid.NewString()
 	allocation := uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO network_agent_health(id,route_capacity,status,last_seen_at) VALUES($1,1,'online',now())`, routeAgent); err != nil {
@@ -134,7 +117,7 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 			var r Reservation
 			var err error
 			if i%2 == 0 {
-				r, err = store.Reserve(ctx, fmt.Sprintf("proxy-contender-%d", i), credential.ID, 100, id)
+				r, err = store.Reserve(ctx, node, credential.ID, 100, id)
 			} else {
 				r, err = store.reserveSNI(ctx, fmt.Sprintf("sni:contender-%d", i), id, ip, 100)
 			}
@@ -157,7 +140,7 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		t.Fatal("fully reserved limited subscription acquired another edge allowance")
 	}
 	if _, err := db.Exec(ctx, `DELETE FROM proxy_usage_reservations
-		WHERE subscription_id=$1 AND (node_id LIKE 'proxy-contender-%' OR node_id LIKE 'sni:contender-%')`, subscription); err != nil {
+		WHERE subscription_id=$1 AND (node_id=$2 OR node_id LIKE 'sni:contender-%')`, subscription, node); err != nil {
 		t.Fatal(err)
 	}
 	sni, err := store.reserveSNI(ctx, "sni:fixture", uuid.New(), ip, 8)
@@ -189,11 +172,11 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 			t.Fatalf("unexpected retried reservation %+v", reservation)
 		}
 	}
-	other, err := store.reserve(ctx, "proxy-second-node", credential.ID, 768, uuid.New(), true, uuid.Nil, uuid.Nil, "")
+	other, err := store.reserve(ctx, node, credential.ID, 768, uuid.New(), true, uuid.Nil, uuid.Nil, "")
 	if err != nil || other.Bytes != 256 {
 		t.Fatalf("remaining reservation %+v: %v", other, err)
 	}
-	if err := store.Settle(ctx, "proxy-second-node", other.ID, 1, 0); err == nil {
+	if err := store.Settle(ctx, node, other.ID, 1, 0); err == nil {
 		t.Fatal("unactivated reservation accepted billable usage")
 	}
 	expire := func(id uuid.UUID) {
@@ -203,7 +186,7 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		}
 	}
 	expire(other.ID)
-	if err := store.Activate(ctx, "proxy-second-node", other.ID); err == nil {
+	if err := store.Activate(ctx, node, other.ID); err == nil {
 		t.Fatal("expired reservation was activated")
 	}
 	recovered, err := store.reserve(ctx, node, credential.ID, 768, uuid.New(), true, uuid.Nil, uuid.Nil, "")
@@ -250,7 +233,7 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		t.Fatal("conflicting retry replaced audited settlement")
 	}
 
-	session := SessionReport{Protocol: wireProtocol, SessionID: uuid.New(), ReservationID: requestID, ClientIP: "192.0.2.3",
+	session := SessionReport{Protocol: wireProtocol, SessionID: uuid.New(), ReservationID: requestID, ClientIP: ip,
 		ConnectedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	if err := store.ReportSession(ctx, node, session); err != nil {
 		t.Fatal(err)
@@ -354,10 +337,6 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 		VALUES($1,$2,$3,'Proxy integration',0,'USD',1,1024,'confirmed') RETURNING id`, user, plan, code).Scan(&next); err != nil {
 		t.Fatal(err)
 	}
-	grant, err := store.ValidateTicket(ctx, credential.ID)
-	if err != nil || grant.SubscriptionID != next {
-		t.Fatalf("reserved subscription was not promoted: %+v, %v", grant, err)
-	}
 	if _, err := db.Exec(ctx, "UPDATE users SET account_status='suspended' WHERE id=$1", user); err != nil {
 		t.Fatal(err)
 	}
@@ -367,10 +346,10 @@ func testProxyAccountingAndTargetedDisconnect(t *testing.T, wireProtocol string)
 	if _, err := db.Exec(ctx, "UPDATE users SET account_status='active' WHERE id=$1", user); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Revoke(ctx, user); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE proxy_credentials SET revoked_at=now() WHERE user_id=$1", user); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Validate(ctx, credential.ID.String(), credential.Password); err == nil {
+	if _, err := store.ValidateTicket(ctx, credential.ID); err == nil {
 		t.Fatal("revoked credential was accepted")
 	}
 }
@@ -492,4 +471,27 @@ func verifySharedRouteBudget(t *testing.T, s Store, credential, subscription uui
 	if _, err := s.DB.Exec(ctx, "UPDATE user_subscriptions SET data_limit_bytes=1024,unlimited_bandwidth=false,used_bytes=0 WHERE id=$1", subscription); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func testBinding(t *testing.T, s Store, user uuid.UUID, node, ip string) Grant {
+	t.Helper()
+	ctx := t.Context()
+	if err := s.RegisterNode(ctx, node, "test", 32, 8080); err != nil {
+		t.Fatal(err)
+	}
+	repo := networkentitlement.NewRepository(s.DB)
+	if err := repo.SetMode(ctx, user, networkentitlement.ConnectionModeProxy); err != nil {
+		t.Fatal(err)
+	}
+	stop := testPoll(s, node)
+	defer stop()
+	addr := netip.MustParseAddr(ip)
+	if _, err := repo.Activate(ctx, user, addr.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: node, Protocol: "tls"}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.validateIP(ctx, node, addr, "tls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
 }

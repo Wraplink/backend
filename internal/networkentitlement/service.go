@@ -25,8 +25,9 @@ func (s *Service) Activate(
 	userID uuid.UUID,
 	clientIP net.IP,
 	approvalID uuid.UUID,
+	selected ...ProxySelection,
 ) (*Entitlement, error) {
-	return s.repository.Activate(ctx, userID, clientIP, approvalID)
+	return s.repository.Activate(ctx, userID, clientIP, approvalID, selected...)
 }
 
 func (s *Service) Current(

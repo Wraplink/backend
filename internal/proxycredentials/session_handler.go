@@ -8,14 +8,15 @@ import (
 
 func (h *Handler) RegisterNode(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Node       string `json:"node_id"`
-		Region     string `json:"region"`
-		Capacity   int    `json:"capacity"`
-		HTTPPort   int    `json:"http_port"`
-		SOCKS5UDP  bool   `json:"socks5_udp"`
-		SOCKS5Port int    `json:"socks5_port"`
+		Node        string `json:"node_id"`
+		SessionOnly bool   `json:"session_only"`
+		Region      string `json:"region"`
+		Capacity    int    `json:"capacity"`
+		HTTPPort    int    `json:"http_port"`
+		SOCKS5UDP   bool   `json:"socks5_udp"`
+		SOCKS5Port  int    `json:"socks5_port"`
 	}
-	if !decodeUsage(w, r, &in) {
+	if !decodeUsage(w, r, &in) || !in.SessionOnly {
 		respond(w, 400, map[string]string{"error": "invalid request"})
 		return
 	}
