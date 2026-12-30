@@ -39,6 +39,7 @@ type ModeResponse struct {
 }
 
 type Entitlement struct {
+    ProxyProtocol string `json:"proxyProtocol,omitempty"`
     ProxyNode string `json:"proxyNode,omitempty"`
 	ID             uuid.UUID      `json:"id"`
 	SubscriptionID uuid.UUID      `json:"subscriptionId"`

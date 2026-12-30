@@ -30,6 +30,7 @@ func (h *Handler) Authenticate(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		NodeID        string `json:"node_id"`
 		ClientIP      string `json:"client_ip"`
+		Listener      string `json:"listener"`
 		Authorization string `json:"authorization"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -55,7 +56,7 @@ func (h *Handler) Authenticate(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
-	grant, err := h.Store.validateIP(r.Context(), input.NodeID, ip.Unmap())
+	grant, err := h.Store.validateIP(r.Context(), input.NodeID, ip.Unmap(), input.Listener)
 	if err != nil {
 		deny()
 		return

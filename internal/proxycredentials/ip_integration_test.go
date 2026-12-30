@@ -80,7 +80,7 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	ip := netip.MustParseAddr("2001:4860:" + strings.Join(section[:], ":"))
 	activate := func(user uuid.UUID) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
-		r.URL.RawQuery = "proxyNode=" + node
+		r.URL.RawQuery = "proxyNode=" + node + "&proxyProtocol=tls"
 		r.RemoteAddr = "127.0.0.1:7777"
 		r.Header.Set("X-Forwarded-For", ip.String())
 		r = r.WithContext(requestcontext.WithUserID(r.Context(), user))
@@ -88,9 +88,10 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 		connection.Activate(w, r)
 		return w
 	}
+	listener := "tls"
 	authIP := func(nodeID, address string, want int) Grant {
 		t.Helper()
-		raw, _ := json.Marshal(map[string]string{"node_id": nodeID, "client_ip": address, "authorization": "session-ip"})
+		raw, _ := json.Marshal(map[string]string{"node_id": nodeID, "client_ip": address, "authorization": "session-ip", "listener": listener})
 		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
 		r.Header.Set("Authorization", "Bearer "+tokens[nodeID])
 		w := httptest.NewRecorder()
@@ -122,6 +123,10 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	if count[http.StatusOK] != 1 || count[http.StatusConflict] != 1 {
 		t.Fatalf("concurrent activation responses: %v", count)
 	}
+	for _, listener = range []string{"", "http", "plain", "https"} {
+		authIP(node, ip.String(), http.StatusUnauthorized)
+	}
+	listener = "tls"
 	grant := authIP(node, ip.String(), http.StatusOK)
 	if _, err := store.checkTicket(ctx, node, grant.TunnelID, grant.Ticket); err != nil {
 		t.Fatal(err)
@@ -213,7 +218,7 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	authIP(second, ip.String(), http.StatusUnauthorized)
 	exec("UPDATE user_subscriptions SET expires_at=now() WHERE id=$1", subscription)
 	authIP(second, ip.String(), http.StatusUnauthorized)
-	if _, err := repo.Activate(ctx, first, ip.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: second}); !errors.Is(err, networkentitlement.ErrNoUsableSubscription) {
+	if _, err := repo.Activate(ctx, first, ip.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: second, Protocol: "tls"}); !errors.Is(err, networkentitlement.ErrNoUsableSubscription) {
 		t.Fatalf("expired activation: %v", err)
 	}
 }

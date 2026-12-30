@@ -486,10 +486,10 @@ func testBinding(t *testing.T, s Store, user uuid.UUID, node, ip string) Grant {
 	stop := testPoll(s, node)
 	defer stop()
 	addr := netip.MustParseAddr(ip)
-	if _, err := repo.Activate(ctx, user, addr.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: node}); err != nil {
+	if _, err := repo.Activate(ctx, user, addr.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: node, Protocol: "tls"}); err != nil {
 		t.Fatal(err)
 	}
-	g, err := s.validateIP(ctx, node, addr)
+	g, err := s.validateIP(ctx, node, addr, "tls")
 	if err != nil {
 		t.Fatal(err)
 	}

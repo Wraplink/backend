@@ -1,9 +1,9 @@
-ALTER TABLE proxy_credentials ADD COLUMN IF NOT EXISTS proxy_node_id text;
+ALTER TABLE proxy_credentials ADD COLUMN IF NOT EXISTS proxy_node_id text, ADD COLUMN IF NOT EXISTS proxy_protocol text;
 -- End all pre-cutover identities. Preserve ledger references and hashes.
 UPDATE proxy_credentials SET revoked_at=now() WHERE revoked_at IS NULL;
 ALTER TABLE proxy_credentials ADD CONSTRAINT proxy_active_session_only CHECK
  (revoked_at IS NOT NULL OR (entitlement_id IS NOT NULL AND proxy_node_id IS NOT NULL
-  AND proxy_node_id <> '' AND custom_username IS NULL AND custom_password_hash IS NULL));
+  AND proxy_protocol IS NOT NULL AND proxy_protocol IN ('http','https','plain','tls') AND proxy_node_id <> '' AND custom_username IS NULL AND custom_password_hash IS NULL));
 ALTER TABLE proxy_credentials ADD COLUMN IF NOT EXISTS applied_at timestamptz;
 CREATE INDEX IF NOT EXISTS proxy_pending_node_idx ON proxy_credentials(proxy_node_id,created_at)
  WHERE revoked_at IS NULL AND applied_at IS NULL;
