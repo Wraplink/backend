@@ -70,11 +70,10 @@ def main(base, target):
                 else:
                     sql[path] = blob
     combined = index(sql)
-    if not set(range(139, 150)) <= combined.keys():
-        raise SystemExit("Missing migration between 139 and 149")
+    if not set(range(139, 151)) <= combined.keys():
+        raise SystemExit("Missing migration between 139 and 150")
     manifest = Path("scripts/edge-release.sha256").read_text().splitlines()
-    actual = [hashlib.sha256(sql[p]).hexdigest() + "  " + p for p in sorted(sql)
-              if int(Path(p).name[:6]) <= 149]
+    actual = [hashlib.sha256(sql[p]).hexdigest() + "  " + p for p in sorted(sql)]
     if actual != sorted(manifest, key=lambda line: line.split()[1]):
         raise SystemExit("Reviewed migration checksums or inventory changed")
     for path, data in sql.items():
