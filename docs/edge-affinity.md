@@ -16,7 +16,7 @@ GET /api/v1/admin/network/domains and the authenticated domain snapshot include 
 {"revision":7,"settings":{"enabled":false,"strategy":"session","automatic":true,"timeout":30,"failures":1,"recovery":1,"cooldown":60,"attempts":5,"draining":[]}}
 ```
 
-These settings are the migration defaults. Read access requires domains_view and updates require domains_save. The write and network_edge_settings_audit insert share one SQL statement with the authenticated actor. A stale revision or enabling without shared allocations returns 409. Reload before resubmitting. Nodes receive changes on policy refresh. Keep disabled throughout mixed-version operation.
+These settings are the migration defaults. Read access requires domains_view and updates require domains_save. The write and network_edge_settings_audit insert share one SQL statement with the authenticated actor. The admin GET and successful PUT also return an opaque `edge_settings_version` representing the persisted settings only. Updated clients send that value with the original revision and settings. Unrelated policy revisions (including allocation reconciliation) do not invalidate it. A changed settings token or enabling without shared allocations returns 409; reload before resubmitting. Legacy clients omitting the token still use the strict global revision check. Both paths retain the global revision increment and atomic audit insert. No database migration is required. Nodes receive changes on policy refresh. Keep disabled throughout mixed-version operation.
 
 | Setting | Meaning |
 | --- | --- |
