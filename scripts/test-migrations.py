@@ -8,7 +8,7 @@ import tempfile
 
 root = Path.cwd()
 base = sys.argv[1]
-for case in ("duplicate", "changed", "missing", "drift", "missing150", "changed150", "unreviewed"):
+for case in ("duplicate", "changed", "missing", "drift", "missing150", "changed150", "missing151", "unreviewed"):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         shutil.copytree("migrations", work / "migrations")
@@ -26,12 +26,15 @@ for case in ("duplicate", "changed", "missing", "drift", "missing150", "changed1
         elif case == "missing150":
             for file in folder.glob("000150_*"):
                 file.unlink()
+        elif case == "missing151":
+            for file in folder.glob("000151_*"):
+                file.unlink()
         elif case == "changed150":
             (folder / "000150_proxy_session_only.up.sql").write_text("-- drift")
         else:
             # A valid-looking future pair must not be accepted without review.
-            (folder / "000151_unreviewed.up.sql").write_text("SELECT 1;")
-            (folder / "000151_unreviewed.down.sql").write_text("SELECT 1;")
+            (folder / "000152_unreviewed.up.sql").write_text("SELECT 1;")
+            (folder / "000152_unreviewed.down.sql").write_text("SELECT 1;")
         result = subprocess.run([sys.executable, "scripts/check-migrations.py", base, "out"],
                                 cwd=work, env=dict(os.environ, GIT_DIR=str(root / ".git")),
                                 capture_output=True, text=True)

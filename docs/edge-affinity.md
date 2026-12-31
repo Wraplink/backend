@@ -4,7 +4,13 @@ Migration 149 extends network_domain_policy_revision with edge_settings. Finance
 
 Run `bash scripts/check-edge-release.sh` on the **combined release checkout** before migration. This compares the complete SQL inventory and SHA-256 digests, including historical files, against the reviewed set. It deliberately fails on an affinity-only checkout. Review any mismatch against the approved release and deployed artifact. The database version alone cannot verify file contents. Never regenerate this manifest to bypass a mismatch.
 
-Either source integration order yields the same migration set for the verified combined snapshots. Deploy only in ascending order through 139, 140–147, 148 and 149. A version-based runner skips missing lower versions after advancing. Stop if any are missing, the ledger is dirty, 139 was used for finance, or an earlier 149 installation lacks the finance schema. Such installations need a separate forward repair reviewed against their actual schema. See the Platform edge-affinity guide for coordinated rollout.
+Either source integration order yields the same migration set for the verified combined snapshots. Deploy in ascending order through 139, 140–147, 148, 149, 150 and 151. A version-based runner skips missing lower versions after advancing. Stop if any are missing, the ledger is dirty, 139 was used for finance, or an earlier 149 installation lacks the finance schema. Such installations need a separate forward repair reviewed against their actual schema. See the Platform edge-affinity guide for coordinated rollout.
+
+## Route revision hotfix (151)
+
+On a verified clean 150 baseline, only 151 is pending. Do not replay 150. Rehearse on an isolated restore before rollout approval. The migration replaces the route assignment trigger under a five-second lock timeout. Empty statements and timestamp-only refreshes preserve the revision. Actual inserts, deletes and changes to routing fields invalidate controller snapshots. Entitlements, credentials, affinity bindings and activation flags are untouched.
+
+The selector continues to require exact policy revision equality. An authenticated probe producing HTTP 503 now logs a bounded reason code such as `stale_policy_revision`, `ineligible_grant` or `no_eligible_agent`. Compare a fresh Developer probe with real A and AAAA queries on both controllers. Probes never create a binding. Verify that a genuine policy edit still invalidates older snapshots in the lab. Application rollback can retain 151. Reverting the trigger restores the original churn and requires separate database approval.
 
 ## Authority and identity
 

@@ -71,15 +71,35 @@ func TestEdgeSelectionPostgres(t *testing.T) {
 	rev++
 	defer db.Exec(context.Background(), "DELETE FROM network_edge_settings_audit WHERE actor=$1", id)
 	selectAgent := func(name string) string {
-		body, _ := json.Marshal(map[string]any{"Entitlement": id, "Mode": "gaming", "IP": ip, "Name": name, "Revision": rev, "Candidates": agents})
+		mode, domain := "gaming", ""
+		probe := name == "maintenance.invalid"
+		if probe {
+			mode, domain = "developer", name
+		}
+		body, _ := json.Marshal(map[string]any{"Entitlement": id, "Mode": mode, "Domain": domain, "IP": ip, "Name": name, "Probe": probe, "Revision": rev, "Candidates": agents})
 		r := httptest.NewRequest("POST", "/", bytes.NewReader(body))
 		r.Header.Set("X-Network-Control-Key", "key")
 		w := httptest.NewRecorder()
 		NewHandler(NewStore(), "key", time.Minute, db).SelectEdge(w, r)
+		if w.Code != 200 && probe {
+			t.Fatalf("first selection after allocation maintenance: HTTP %d", w.Code)
+		}
 		var out struct{ Agent string }
 		json.Unmarshal(w.Body.Bytes(), &out)
 		return out.Agent
 	}
+	// Expiry passes synchronize routes even on an SNI-only deployment.
+	exec("INSERT INTO user_connection_modes(user_id,mode) VALUES($1,'developer') ON CONFLICT(user_id) DO UPDATE SET mode='developer'", id)
+	exec(`INSERT INTO network_allocations(id,domain,type,state,agent_id,address,address_ipv6,revision,expires_at)
+    VALUES ($1,'maintenance.invalid','sni','active',$2,'192.0.2.212','2001:db8::212',1,now()+interval '1 minute')`, id, agents[0])
+	defer db.Exec(context.Background(), "DELETE FROM network_allocations WHERE id=$1", id)
+	if err := ExpireAllocations(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if selectAgent("maintenance.invalid") != agents[0] {
+		t.Fatal("no eligible edge after maintenance")
+	}
+	exec("UPDATE user_connection_modes SET mode='gaming' WHERE user_id=$1", id)
 	var wg sync.WaitGroup
 	answers := make([]string, 32)
 	for i := range answers {
@@ -95,6 +115,11 @@ func TestEdgeSelectionPostgres(t *testing.T) {
 	if answers[0] != agents[0] {
 		t.Fatal("draining agent selected")
 	}
+	exec("UPDATE network_domain_policy_revision SET revision=revision+1 WHERE singleton")
+	if selectAgent("stale.invalid") != "" {
+		t.Fatal("accepted stale policy")
+	}
+	rev++
 	exec("UPDATE network_agent_health SET status='offline' WHERE id=$1", answers[0])
 	if selectAgent("drained.invalid") != "" {
 		t.Fatal("drain bypass")
@@ -165,7 +190,6 @@ func TestEdgeDatabaseUnavailable(t *testing.T) {
 	}
 }
 
-
 func TestEdgeSettingsSaveDuringPolicyChurnPostgres(t *testing.T) {
 	t.Setenv("WRAPLINK_SHARED_ALLOCATIONS_ENABLED", "true")
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -212,8 +236,8 @@ func TestEdgeSettingsSaveDuringPolicyChurnPostgres(t *testing.T) {
 	}
 	for _, strategy := range []string{"session", "domain", "client", "round_robin"} {
 		before := get()
-		// The deployed statement trigger bumps the global revision even for a no-row update.
-		if _, err := db.Exec(ctx, "UPDATE network_route_assignments SET updated_at=updated_at WHERE false"); err != nil {
+		// Simulate an unrelated policy publish without editing edge settings.
+		if _, err := db.Exec(ctx, "UPDATE network_domain_policy_revision SET revision=revision+1 WHERE singleton"); err != nil {
 			t.Fatal(err)
 		}
 		afterChurn := get()
@@ -251,4 +275,55 @@ func TestEdgeSettingsSaveDuringPolicyChurnPostgres(t *testing.T) {
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM network_edge_settings_audit WHERE actor=$1", actor).Scan(&audits); err != nil || audits != 8 {
 		t.Fatalf("expected eight successful audited saves: %d, %v", audits, err)
 	}
+}
+
+func TestEffectiveRouteRevisionPostgres(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires disposable migrated database")
+	}
+	ctx := t.Context()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	read := func() int64 {
+		t.Helper()
+		var v int64
+		if err := tx.QueryRow(ctx, "SELECT revision FROM network_domain_policy_revision WHERE singleton FOR UPDATE").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	expected := read()
+	check := func(delta int64, query string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+		expected += delta
+		if got := read(); got != expected {
+			t.Fatalf("revision %d, want %d after %s", got, expected, query)
+		}
+	}
+	check(0, "UPDATE network_route_assignments SET state='pending' WHERE false")
+	check(0, "DELETE FROM network_route_assignments WHERE false")
+	check(0, "INSERT INTO network_route_assignments SELECT * FROM network_route_assignments WHERE false")
+	agent := uuid.NewString()
+	check(0, `INSERT INTO network_route_agent_ips(agent_id,public_ip)
+ VALUES ($1,'192.0.2.231'),($1,'192.0.2.232')`, agent)
+	check(1, `INSERT INTO network_route_assignments(domain,agent_ip_id,destination_ip,protocol)
+ SELECT id::text||'.invalid',id,'192.0.2.233','tcp' FROM network_route_agent_ips WHERE agent_id=$1`, agent)
+	const filter = " WHERE agent_ip_id IN (SELECT id FROM network_route_agent_ips WHERE agent_id=$1)"
+	check(0, "UPDATE network_route_assignments SET updated_at=clock_timestamp(),state=state"+filter, agent)
+	check(1, "UPDATE network_route_assignments SET state='active'"+filter, agent)
+	check(1, "UPDATE network_route_assignments SET generation=generation+1"+filter, agent)
+	check(1, "UPDATE network_route_assignments SET destination_port_start=443,destination_port_end=443"+filter, agent)
+	check(1, "DELETE FROM network_route_assignments"+filter, agent)
 }
