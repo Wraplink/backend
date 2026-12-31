@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -109,36 +110,58 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, "invalid selection")
 		return
 	}
-	unavailable := func() { writeJSONError(w, 503, "no eligible edge") }
+	unavailable := func(reason string) {
+		// Only authenticated diagnostics emit details. Do not log user data,
+		// credentials, domain names, or database error strings.
+		if in.Probe {
+			slog.Warn("edge selection probe unavailable", "reason", reason, "request_revision", in.Revision)
+		}
+		writeJSONError(w, 503, "no eligible edge")
+	}
 	if h.db == nil {
-		unavailable()
+		unavailable("database_unavailable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 1800*time.Millisecond)
 	defer cancel()
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
-		unavailable()
+		unavailable("transaction_begin")
 		return
 	}
 	defer tx.Rollback(ctx)
 	// Serialize first use and failover against other controllers and revocation.
 	var settings EdgeSettings
+	var revisionMatches bool
 	// Keep the unique grant as the driving lookup. With stale statistics a
 	// flattened join can scan every subscription and recheck this grant for
 	// each row. Scalar checks are keyed by this grant and NULL fails closed.
-	err = tx.QueryRow(ctx, `SELECT p.edge_settings FROM network_entitlements e
+	err = tx.QueryRow(ctx, `SELECT p.edge_settings, p.revision=$1 FROM network_entitlements e
  CROSS JOIN network_domain_policy_revision p
- WHERE p.singleton AND p.revision=$1 AND e.id=$2 AND e.client_ip=$3::inet
+ WHERE p.singleton AND e.id=$2 AND e.client_ip=$3::inet
  AND e.status='active' AND network_live(e.last_activity_at)
  AND (SELECT u.account_status='active' FROM users u WHERE u.id=e.user_id)
  AND (SELECT s.status='active' AND s.starts_at<=now() AND s.expires_at>now()
       AND (s.unlimited_bandwidth OR s.used_bytes<s.data_limit_bytes)
       FROM user_subscriptions s WHERE s.id=e.subscription_id)
  AND coalesce((SELECT m.mode FROM user_connection_modes m WHERE m.user_id=e.user_id),'gaming')=$4
- FOR UPDATE OF e`, in.Revision, in.Entitlement, in.IP, in.Mode).Scan(&settings)
-	if err != nil || !settings.Enabled {
-		unavailable()
+ FOR UPDATE OF e`, in.Revision, in.Entitlement, in.IP, in.Mode).Scan(&settings, &revisionMatches)
+	// Check the revision from the same snapshot before reading or writing
+	// any binding. A settings fingerprint alone cannot authorize stale rules.
+	if err == pgx.ErrNoRows {
+		unavailable("ineligible_grant")
+		return
+	}
+	if err != nil {
+		unavailable("grant_lookup")
+		return
+	}
+	if !revisionMatches {
+		unavailable("stale_policy_revision")
+		return
+	}
+	if !settings.Enabled {
+		unavailable("affinity_disabled")
 		return
 	}
 	scope := settings.Strategy + "/" + in.Mode
@@ -156,25 +179,25 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
  FROM network_edge_affinity a LEFT JOIN network_agent_health h ON h.id=a.agent_id
  WHERE a.entitlement_id=$1 AND a.scope=$2`, in.Entitlement, scope, settings.Cooldown, settings.Timeout*settings.Failures).Scan(&old, &switches, &cooling, &live)
 	if err != nil && err != pgx.ErrNoRows {
-		unavailable()
+		unavailable("binding_lookup")
 		return
 	}
 	if old != "" && !live && (!settings.Automatic || switches >= settings.Attempts || (switches > 0 && cooling)) {
-		unavailable()
+		unavailable("replacement_blocked")
 		return
 	}
 	if old == "" && settings.Strategy == "domain" {
 		// Bound user-controlled state even for unmatched Hijack All names.
 		var full bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM network_edge_affinity WHERE entitlement_id=$1 OFFSET 4095)", in.Entitlement).Scan(&full); err != nil || full {
-			unavailable()
+			unavailable("binding_limit")
 			return
 		}
 	}
 	if !live {
 		in.Candidates = slices.DeleteFunc(in.Candidates, func(id string) bool { return slices.Contains(settings.Draining, id) })
 		if len(in.Candidates) == 0 {
-			unavailable()
+			unavailable("no_candidates")
 			return
 		}
 	}
@@ -187,7 +210,7 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
 	if settings.Strategy == "round_robin" && !live && !in.Probe {
 		var ticket int64
 		if tx.QueryRow(ctx, "SELECT nextval('network_edge_rotation')").Scan(&ticket) != nil {
-			unavailable()
+			unavailable("rotation")
 			return
 		}
 		slices.Sort(in.Candidates)
@@ -207,20 +230,24 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
  (SELECT count(*) FROM network_sessions s WHERE s.agent_id=h.id AND s.mode='sni'
  AND s.state='online' AND s.last_report_at > now()-$2 * interval '1 second'))::float8/h.sni_capacity END,
  md5($7::text||h.id) LIMIT 1`, in.Candidates, settings.Timeout, in.Domain, live, old, settings.Strategy, seed+scope, settings.Recovery).Scan(&id)
+	if err == pgx.ErrNoRows {
+		unavailable("no_eligible_agent")
+		return
+	}
 	if err != nil {
-		unavailable()
+		unavailable("candidate_lookup")
 		return
 	}
 	if id != old && !in.Probe {
 		_, err = tx.Exec(ctx, `INSERT INTO network_edge_affinity(entitlement_id,scope,agent_id) VALUES($1,$2,$3)
  ON CONFLICT(entitlement_id,scope) DO UPDATE SET switches=network_edge_affinity.switches+1,agent_id=excluded.agent_id,selected_at=now()`, in.Entitlement, scope, id)
 		if err != nil {
-			unavailable()
+			unavailable("binding_write")
 			return
 		}
 	}
 	if tx.Commit(ctx) != nil {
-		unavailable()
+		unavailable("commit")
 		return
 	}
 	writeJSON(w, 200, map[string]string{"agent": id})
