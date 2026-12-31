@@ -37,6 +37,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
+      - name: Verify reviewed migration manifest
+        run: bash scripts/check-edge-release.sh
+
       - name: Verify published history and pending migration dependencies
         if: github.event_name == 'pull_request'
         env:
