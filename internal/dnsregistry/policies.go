@@ -132,10 +132,14 @@ func (h *Handler) listPolicies(w http.ResponseWriter,r *http.Request,paginate bo
   policies=append(policies,p)
  }
  if rows.Err()!=nil {writeJSONError(w,500,"cannot read domain policies");return}
- var revision int64; var strategy string; var edge EdgeSettings
- if err:=h.db.QueryRow(r.Context(),"SELECT revision,gaming_dns_strategy,edge_settings FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision,&strategy,&edge);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
+ var revision int64; var strategy string; var edge EdgeSettings; var edgeVersion string
+ if err:=h.db.QueryRow(r.Context(),"SELECT revision,gaming_dns_strategy,edge_settings,"+edgeSettingsVersionSQL+" FROM network_domain_policy_revision WHERE singleton=TRUE").Scan(&revision,&strategy,&edge,&edgeVersion);err!=nil {writeJSONError(w,500,"cannot read policy revision");return}
 	if !paginate && before!=revision {writeJSONError(w,503,"policy changed during snapshot");return}
  response := map[string]any{"edge_settings":edge,"gaming_dns_strategy":strategy, "revision": revision, "domains": policies, "total": total, "page": page, "pageSize": pageSize}
+ if paginate {
+  w.Header().Set("Cache-Control", "no-store")
+  response["edge_settings_version"] = edgeVersion
+ }
 	if !paginate {
 		blocks, err := h.db.Query(r.Context(), `SELECT domain,connection_modes FROM dns_managed_domains
    WHERE enabled AND mode='BLOCK' ORDER BY domain`)
