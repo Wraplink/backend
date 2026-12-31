@@ -246,6 +246,9 @@ func TestEdgeSettingsSaveDuringPolicyChurnPostgres(t *testing.T) {
 		}
 		wanted := before.Settings
 		wanted.Strategy = strategy
+		wanted.CNAME = strategy == "session"
+		wanted.Depth, wanted.Lifetime = 8, 30
+		wanted.Diagnostics = true
 		wanted.Enabled = true
 		wanted.Automatic = !wanted.Automatic
 		w := put(before, wanted)
@@ -257,10 +260,11 @@ func TestEdgeSettingsSaveDuringPolicyChurnPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		loaded := get()
-		if loaded.Version != saved.Version || loaded.Version == before.Version || loaded.Settings.Strategy != strategy || !loaded.Settings.Enabled || loaded.Settings.Automatic != wanted.Automatic {
+		if loaded.Settings.CNAME != wanted.CNAME || loaded.Settings.Depth != 8 || loaded.Settings.Lifetime != 30 || !loaded.Settings.Diagnostics || loaded.Version != saved.Version || loaded.Version == before.Version || loaded.Settings.Strategy != strategy || !loaded.Settings.Enabled || loaded.Settings.Automatic != wanted.Automatic {
 			t.Fatalf("settings not persisted: %+v", loaded)
 		}
 		wanted.Enabled = false
+		wanted.CNAME = false
 		if stale := put(before, wanted); stale.Code != 409 {
 			t.Fatalf("stale settings token accepted: %d %s", stale.Code, stale.Body.String())
 		}
@@ -326,4 +330,30 @@ func TestEffectiveRouteRevisionPostgres(t *testing.T) {
 	check(1, "UPDATE network_route_assignments SET generation=generation+1"+filter, agent)
 	check(1, "UPDATE network_route_assignments SET destination_port_start=443,destination_port_end=443"+filter, agent)
 	check(1, "DELETE FROM network_route_assignments"+filter, agent)
+}
+
+func TestCNAMEValidation(t *testing.T) {
+	s := EdgeSettings{Strategy: "session", Timeout: 30, Failures: 1, Recovery: 1, Attempts: 1}
+	if !s.valid() {
+		t.Fatal("legacy settings")
+	}
+	s.CNAME = true
+	s.Depth = 8
+	s.Lifetime = 30
+	if s.valid() {
+		t.Fatal("no selector")
+	}
+	s.Enabled = true
+	if !s.valid() {
+		t.Fatal("session")
+	}
+	for _, edit := range []func(*EdgeSettings){
+		func(v *EdgeSettings) { v.Strategy = "domain" }, func(v *EdgeSettings) { v.Depth = 17 }, func(v *EdgeSettings) { v.Lifetime = 301 }, func(v *EdgeSettings) { v.Depth = 0 }, func(v *EdgeSettings) { v.Lifetime = -1 },
+	} {
+		v := s
+		edit(&v)
+		if v.valid() {
+			t.Fatal(v)
+		}
+	}
 }
