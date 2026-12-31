@@ -164,3 +164,91 @@ func TestEdgeDatabaseUnavailable(t *testing.T) {
 		t.Fatalf("database outage returned %d", w.Code)
 	}
 }
+
+
+func TestEdgeSettingsSaveDuringPolicyChurnPostgres(t *testing.T) {
+	t.Setenv("WRAPLINK_SHARED_ALLOCATIONS_ENABLED", "true")
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires disposable migrated database")
+	}
+	ctx := t.Context()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var original []byte
+	if err := db.QueryRow(ctx, "SELECT edge_settings FROM network_domain_policy_revision WHERE singleton").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	actor := uuid.New()
+	defer db.Exec(context.Background(), "DELETE FROM network_edge_settings_audit WHERE actor=$1", actor)
+	defer db.Exec(context.Background(), "UPDATE network_domain_policy_revision SET revision=revision+1,edge_settings=$1 WHERE singleton", original)
+	h := NewHandler(NewStore(), "key", time.Minute, db)
+	type snapshot struct {
+		Revision int64        `json:"revision"`
+		Version  string       `json:"edge_settings_version"`
+		Settings EdgeSettings `json:"edge_settings"`
+	}
+	get := func() snapshot {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.AdminPolicies(w, httptest.NewRequest("GET", "/?page=1&pageSize=1", nil).WithContext(ctx))
+		var out snapshot
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Version) != 64 {
+			t.Fatalf("invalid settings snapshot: %d %s", w.Code, w.Body.String())
+		}
+		return out
+	}
+	put := func(before snapshot, settings EdgeSettings) *httptest.ResponseRecorder {
+		body, err := json.Marshal(map[string]any{"revision": before.Revision, "edge_settings_version": before.Version, "settings": settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.PutEdgeSettings(w, httptest.NewRequest("PUT", "/", bytes.NewReader(body)).WithContext(requestcontext.WithUserID(ctx, actor)))
+		return w
+	}
+	for _, strategy := range []string{"session", "domain", "client", "round_robin"} {
+		before := get()
+		// The deployed statement trigger bumps the global revision even for a no-row update.
+		if _, err := db.Exec(ctx, "UPDATE network_route_assignments SET updated_at=updated_at WHERE false"); err != nil {
+			t.Fatal(err)
+		}
+		afterChurn := get()
+		if afterChurn.Revision <= before.Revision || afterChurn.Version != before.Version {
+			t.Fatalf("unrelated revision changed the settings token: %+v -> %+v", before, afterChurn)
+		}
+		wanted := before.Settings
+		wanted.Strategy = strategy
+		wanted.Enabled = true
+		wanted.Automatic = !wanted.Automatic
+		w := put(before, wanted)
+		if w.Code != 200 {
+			t.Fatalf("save after policy churn: %d %s", w.Code, w.Body.String())
+		}
+		var saved snapshot
+		if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
+			t.Fatal(err)
+		}
+		loaded := get()
+		if loaded.Version != saved.Version || loaded.Version == before.Version || loaded.Settings.Strategy != strategy || !loaded.Settings.Enabled || loaded.Settings.Automatic != wanted.Automatic {
+			t.Fatalf("settings not persisted: %+v", loaded)
+		}
+		wanted.Enabled = false
+		if stale := put(before, wanted); stale.Code != 409 {
+			t.Fatalf("stale settings token accepted: %d %s", stale.Code, stale.Body.String())
+		}
+		if disabled := put(loaded, wanted); disabled.Code != 200 {
+			t.Fatalf("disable failed: %d %s", disabled.Code, disabled.Body.String())
+		}
+		if get().Settings.Enabled {
+			t.Fatal("false value not persisted")
+		}
+	}
+	var audits int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM network_edge_settings_audit WHERE actor=$1", actor).Scan(&audits); err != nil || audits != 8 {
+		t.Fatalf("expected eight successful audited saves: %d, %v", audits, err)
+	}
+}

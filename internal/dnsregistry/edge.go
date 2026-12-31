@@ -14,6 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// edgeSettingsVersionSQL fingerprints only the persisted settings, not runtime policy churn.
+// PostgreSQL JSONB has a canonical key order; the token is an admin concurrency check, not authentication.
+const edgeSettingsVersionSQL = "encode(sha256(convert_to(edge_settings::text, 'UTF8')), 'hex')"
+
 type EdgeSettings struct {
 	Enabled   bool     `json:"enabled"`
 	Strategy  string   `json:"strategy"`
@@ -42,10 +46,11 @@ func decodeEdge(w http.ResponseWriter, r *http.Request, v any) bool {
 func (h *Handler) PutEdgeSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Revision int64        `json:"revision"`
+		Version  string       `json:"edge_settings_version,omitempty"`
 		Settings EdgeSettings `json:"settings"`
 	}
 	s := &in.Settings
-	if !decodeEdge(w, r, &in) || in.Revision < 1 || !s.valid() {
+	if !decodeEdge(w, r, &in) || in.Revision < 1 || (in.Version != "" && len(in.Version) != 64) || !s.valid() {
 		writeJSONError(w, 400, "invalid edge settings")
 		return
 	}
@@ -65,15 +70,18 @@ func (h *Handler) PutEdgeSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rev int64
+	var version string
+	var savedSettings EdgeSettings
 	if h.db == nil {
 		writeJSONError(w, 503, "database unavailable")
 		return
 	}
 	err := h.db.QueryRow(r.Context(), `WITH saved AS (
  UPDATE network_domain_policy_revision SET edge_settings=$1,revision=revision+1,updated_at=now()
- WHERE singleton AND revision=$2 RETURNING revision,edge_settings)
+ WHERE singleton AND (CASE WHEN $4::text = '' THEN revision=$2 ELSE `+edgeSettingsVersionSQL+`=$4 END)
+ RETURNING revision,edge_settings)
  INSERT INTO network_edge_settings_audit(revision,actor,settings)
- SELECT revision,$3,edge_settings FROM saved RETURNING revision`, s, in.Revision, actor).Scan(&rev)
+ SELECT revision,$3,edge_settings FROM saved RETURNING revision,settings,encode(sha256(convert_to(settings::text, 'UTF8')), 'hex')`, s, in.Revision, actor, in.Version).Scan(&rev, &savedSettings, &version)
 	if err == pgx.ErrNoRows {
 		writeJSONError(w, 409, "reload settings")
 		return
@@ -82,7 +90,8 @@ func (h *Handler) PutEdgeSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 503, "settings unavailable")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"revision": rev, "edge_settings": s})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"revision": rev, "edge_settings": savedSettings, "edge_settings_version": version})
 }
 
 func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
