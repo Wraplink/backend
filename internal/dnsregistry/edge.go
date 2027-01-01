@@ -20,6 +20,11 @@ import (
 const edgeSettingsVersionSQL = "encode(sha256(convert_to(edge_settings::text, 'UTF8')), 'hex')"
 
 type EdgeSettings struct {
+	CNAME       bool `json:"cname_enabled,omitempty"`
+	Depth       int  `json:"cname_depth,omitempty"`
+	Lifetime    int  `json:"cname_ttl,omitempty"`
+	Diagnostics bool `json:"cname_diagnostics,omitempty"`
+
 	Enabled   bool     `json:"enabled"`
 	Strategy  string   `json:"strategy"`
 	Automatic bool     `json:"automatic"`
@@ -32,6 +37,12 @@ type EdgeSettings struct {
 }
 
 func (s EdgeSettings) valid() bool {
+	if s.CNAME && (!s.Enabled || s.Strategy != "session" || s.Depth == 0 || s.Lifetime == 0) {
+		return false
+	}
+	if s.Depth < 0 || s.Depth > 16 || s.Lifetime < 0 || s.Lifetime > 300 {
+		return false
+	}
 	return slices.Contains([]string{"session", "client", "domain", "round_robin"}, s.Strategy) &&
 		s.Timeout >= 5 && s.Timeout <= 300 && s.Cooldown >= 0 && s.Cooldown <= 3600 &&
 		s.Failures >= 1 && s.Failures <= 10 && s.Recovery >= 1 && s.Recovery <= 10 &&

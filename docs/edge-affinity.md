@@ -43,3 +43,25 @@ POST /api/v1/internal/network/edge-selection requires X-Network-Control-Key on t
 SelectEdge takes a row lock on the active grant, checks subscription, user, mode, IP, quota, liveness and revision, then rechecks agent health and the requested active lease or dynamic capability. The primary key is (entitlement_id, scope). New session placement ranks the greater of binding count and recent online SNI flow count relative to SNI capacity. Existing PollAllocations still enforces domain slot limits. Slots are not bandwidth or TCP connection limits. A healthy binding with no applicable replica fails closed. No lease, route, reservation or usage journal is created by selection. There is no implicit cross-region preference or migration of existing sockets.
 
 Use TEST_DATABASE_URL only with a disposable migrated database. Run go test ./... and EDGE_LOAD_TEST=1 go test -count=1 -run TestEdgeLoadPostgres -v ./internal/dnsregistry separately from other policy writers. The load test creates synthetic users and temporarily changes settings. It measures the handler and PostgreSQL pool, excluding DNS, network transit and caches.
+
+## CNAME-aware session affinity
+
+Deploy Backend first, then all DNS Control replicas, then Web. Keep this opt-in
+disabled during mixed versions. No migration, environment, Compose or restart
+change is needed for a settings edit. The existing domains snapshot carries
+four optional edge_settings fields. PUT /api/v1/admin/network/edge-settings
+requires domains_save, the complete settings object and the current revision
+and settings version. The existing JSONB update, audit insert and revision
+advance remain atomic. Refresh the GET snapshot after saving. Old full-object
+writers can drop unknown fields, so upgrade all writers before activation.
+
+* cname_enabled defaults to false. Enabling requires enabled=true, session
+  strategy, shared allocations and both positive limits.
+* cname_depth accepts 1–16 links and cname_ttl accepts 1–300 seconds. The UI
+  proposes 8 and 30. Zero represents unset only while disabled.
+* cname_diagnostics defaults to false. It controls bounded DNS event logging.
+
+No alias table or new assignment scope exists. The entitlement still owns
+the binding and the canonical target never authorizes a new domain.
+Disable cname_enabled and confirm snapshot convergence before rollback.
+A settings rollback cannot flush existing client DNS caches.
