@@ -186,7 +186,7 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
 	var switches int
 	var cooling, live bool
 	err = tx.QueryRow(ctx, `SELECT a.agent_id,a.switches, a.selected_at + $3 * interval '1 second'>now(),
- coalesce(h.status='online' AND h.sni_capacity>0 AND h.diagnostics @> '{"sni_enabled":true}'::jsonb AND h.last_seen_at>now()-$4 * interval '1 second',false)
+ coalesce(NOT h.proxy_disabled AND network_node_synced('edge',h.id) AND h.status='online' AND h.sni_capacity>0 AND h.diagnostics @> '{"sni_enabled":true}'::jsonb AND h.last_seen_at>now()-$4 * interval '1 second',false)
  FROM network_edge_affinity a LEFT JOIN network_agent_health h ON h.id=a.agent_id
  WHERE a.entitlement_id=$1 AND a.scope=$2`, in.Entitlement, scope, settings.Cooldown, settings.Timeout*settings.Failures).Scan(&old, &switches, &cooling, &live)
 	if err != nil && err != pgx.ErrNoRows {
@@ -230,17 +230,17 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	err = tx.QueryRow(ctx, `SELECT h.id FROM network_agent_health h
- WHERE h.id=ANY($1::text[]) AND h.status='online' AND h.sni_capacity>0 AND h.proxy_capacity IS NULL AND h.diagnostics @> '{"sni_enabled":true}'::jsonb
+ WHERE h.id=ANY($1::text[]) AND NOT h.proxy_disabled AND network_node_synced('edge',h.id) AND h.status='online' AND h.sni_capacity>0 AND h.proxy_capacity IS NULL AND h.diagnostics @> '{"sni_enabled":true}'::jsonb
  AND h.last_seen_at>now()-$2 * interval '1 second'
  AND (CASE WHEN $3::text='' THEN h.diagnostics @> '{"gaming_dynamic_enabled":true,"sni_enabled":true}'::jsonb
  ELSE EXISTS(SELECT FROM network_allocations a WHERE a.agent_id=h.id AND a.domain=$3
  AND a.type='sni' AND a.state='active' AND a.expires_at>clock_timestamp()) END)
- AND (NOT $4::boolean OR h.id=$5) AND ($4 OR h.edge_heartbeats >= $8)
+ AND ($4::boolean OR (SELECT count(*) FROM network_sessions s WHERE s.agent_id=h.id AND s.mode='sni' AND s.state='online' AND s.last_report_at>now()-$2*interval '1 second')<h.sni_capacity) AND (NOT $4::boolean OR h.id=$5) AND ($4 OR h.edge_heartbeats >= $8)
  ORDER BY CASE WHEN $6='round_robin' THEN array_position($1::text[],h.id) END, CASE WHEN $4 OR $6='client' THEN 0 ELSE
  greatest((SELECT count(*) FROM network_edge_affinity b WHERE b.agent_id=h.id),
  (SELECT count(*) FROM network_sessions s WHERE s.agent_id=h.id AND s.mode='sni'
  AND s.state='online' AND s.last_report_at > now()-$2 * interval '1 second'))::float8/h.sni_capacity END,
- md5($7::text||h.id) LIMIT 1`, in.Candidates, settings.Timeout, in.Domain, live, old, settings.Strategy, seed+scope, settings.Recovery).Scan(&id)
+ md5($7::text||h.id) LIMIT 1 FOR SHARE OF h`, in.Candidates, settings.Timeout, in.Domain, live, old, settings.Strategy, seed+scope, settings.Recovery).Scan(&id)
 	if err == pgx.ErrNoRows {
 		unavailable("no_eligible_agent")
 		return

@@ -20,8 +20,9 @@ func PollAllocations(ctx context.Context, db allocationTransactionDB, agentID st
   var sniCapacity, routeCapacity int
   err := tx.QueryRow(ctx, `
   SELECT sni_capacity, route_capacity FROM network_agent_health
-  WHERE id = $1 AND status = 'online' FOR SHARE
+  WHERE id = $1 AND NOT proxy_disabled AND network_node_synced('edge',id) AND status = 'online' AND last_seen_at>now()-interval '2 minutes' FOR SHARE
   `, agentID).Scan(&sniCapacity, &routeCapacity)
+  if err == pgx.ErrNoRows { return nil }
   if err != nil { return err }
   for _, item := range []struct{ kind string; available, capacity int }{
    {"sni", sniAvailable, sniCapacity}, {"route", routeAvailable, routeCapacity},

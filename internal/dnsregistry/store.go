@@ -1,6 +1,8 @@
 package dnsregistry
 
 import (
+	"context"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net"
 	"sort"
 	"strings"
@@ -18,6 +20,7 @@ type Node struct {
 type Store struct {
 	mu    sync.RWMutex
 	nodes map[string]Node
+	db    *pgxpool.Pool
 }
 
 func NewStore() *Store {
@@ -50,20 +53,7 @@ func (s *Store) SelectAddresses(limit int, offlineAfter time.Duration) []string 
 		return nil
 	}
 
-	cutoff := time.Now().UTC().Add(-offlineAfter)
-
-	s.mu.RLock()
-	nodes := make([]Node, 0, len(s.nodes))
-	for _, node := range s.nodes {
-		if node.LastSeenAt.Before(cutoff) {
-			continue
-		}
-		copyNode := node
-		copyNode.Addresses = append([]string(nil), node.Addresses...)
-		nodes = append(nodes, copyNode)
-	}
-	s.mu.RUnlock()
-
+	nodes := s.List(offlineAfter)
 	sort.Slice(nodes, func(i, j int) bool {
 		if nodes[i].LastSeenAt.Equal(nodes[j].LastSeenAt) {
 			return nodes[i].ID < nodes[j].ID
@@ -102,6 +92,15 @@ func (s *Store) SelectAddresses(limit int, offlineAfter time.Duration) []string 
 }
 
 func (s *Store) List(offlineAfter time.Duration) []Node {
+	if s.db != nil && offlineAfter > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		nodes, err := s.registered(ctx, offlineAfter)
+		if err != nil {
+			return nil
+		}
+		return nodes
+	}
 	cutoff := time.Now().UTC().Add(-offlineAfter)
 
 	s.mu.RLock()
@@ -127,13 +126,17 @@ func (s *Store) List(offlineAfter time.Duration) []Node {
 // The check and deletion share the store lock to prevent a concurrent refresh.
 // Returns found and removed, respectively.
 func (s *Store) RemoveInactive(id string, offlineAfter time.Duration) (bool, bool) {
- s.mu.Lock()
- defer s.mu.Unlock()
- node, ok := s.nodes[id]
- if !ok { return false, false }
- if offlineAfter <= 0 || !node.LastSeenAt.Before(time.Now().UTC().Add(-offlineAfter)) { return true, false }
- delete(s.nodes, id)
- return true, true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	node, ok := s.nodes[id]
+	if !ok {
+		return false, false
+	}
+	if offlineAfter <= 0 || !node.LastSeenAt.Before(time.Now().UTC().Add(-offlineAfter)) {
+		return true, false
+	}
+	delete(s.nodes, id)
+	return true, true
 }
 
 func normalizeAddresses(values []string) []string {
@@ -153,4 +156,23 @@ func normalizeAddresses(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func (s *Store) registered(ctx context.Context, age time.Duration) ([]Node, error) {
+	rows, err := s.db.Query(ctx, `SELECT id,region,addresses,last_seen_at FROM network_dns_admin
+ WHERE $1::double precision=0 OR (NOT disabled AND network_node_synced('dns',id)
+ AND last_seen_at>now()-$1*interval '1 second') ORDER BY id`, age.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	nodes := []Node{}
+	for rows.Next() {
+		var n Node
+		if err = rows.Scan(&n.ID, &n.Region, &n.Addresses, &n.LastSeenAt); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, rows.Err()
 }

@@ -70,17 +70,41 @@ func (h *Handler) AdminRemoveNode(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) removeDNS(ctx context.Context, id string) error {
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()
+	if h.db != nil {
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		var seen time.Time
+		err = tx.QueryRow(ctx, "SELECT last_seen_at FROM network_dns_admin WHERE id=$1 FOR UPDATE", id).Scan(&seen)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return missingNode
+		}
+		if err != nil {
+			return err
+		}
+		if !seen.Before(time.Now().Add(-h.offlineAfter)) {
+			return liveNode
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM content_node_status WHERE kind='dns' AND node_id=$1", id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM network_dns_admin WHERE id=$1", id); err != nil {
+			return err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return err
+		}
+		delete(h.store.nodes, id)
+		return nil
+	}
 	node, ok := h.store.nodes[id]
 	if !ok {
 		return missingNode
 	}
 	if !node.LastSeenAt.Before(time.Now().Add(-h.offlineAfter)) {
 		return liveNode
-	}
-	if h.db != nil {
-		if _, err := h.db.Exec(ctx, "DELETE FROM content_node_status WHERE kind='dns' AND node_id=$1", id); err != nil {
-			return err
-		}
 	}
 	delete(h.store.nodes, id)
 	return nil

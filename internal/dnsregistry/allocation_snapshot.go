@@ -32,7 +32,7 @@ func ReadAllocationSnapshot(ctx context.Context, db allocationSnapshotDB) (Alloc
     'address_ipv6', host(a.address_ipv6),
     'destination_ip', host(a.destination_ip))) ORDER BY a.domain, a.agent_id, a.id)
   FROM network_allocations a
-  WHERE a.state = 'active' AND a.expires_at > statement_timestamp()
+  WHERE NOT EXISTS(SELECT FROM network_agent_health h WHERE h.id=a.agent_id AND h.proxy_disabled) AND a.state = 'active' AND a.expires_at > statement_timestamp()
  ), '[]'::jsonb)
  FROM network_allocation_revision r WHERE r.singleton
  `).Scan(&result.Revision, &result.GeneratedAt, &payload)

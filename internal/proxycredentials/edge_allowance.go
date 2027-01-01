@@ -112,7 +112,12 @@ func (s Store) reserveEdge(ctx context.Context, node string, id uuid.UUID, ip st
 		return out, err
 	}
 
-	// LIMIT 2 preserves the ambiguity check while the outer query locks
+	agentID:=strings.TrimPrefix(strings.TrimPrefix(node,"sni:"),"route:")
+ var allowed bool
+ err=tx.QueryRow(ctx,"SELECT NOT proxy_disabled AND network_node_synced('edge',id) FROM network_agent_health WHERE id=$1 FOR SHARE",agentID).Scan(&allowed)
+ if err!=nil&&err!=pgx.ErrNoRows{return out,err}
+ if err==nil&&!allowed{return out,errors.New("edge unavailable")}
+ // LIMIT 2 preserves the ambiguity check while the outer query locks
 	// only the account's subscription, which is also the Proxy mutex.
 	var entitlement uuid.UUID
 	var remaining int64

@@ -23,7 +23,7 @@ func RenewAllocations(ctx context.Context, db allocationTransactionDB, agentID s
    tag, err := tx.Exec(ctx, `
     UPDATE network_allocations a
     SET expires_at = clock_timestamp() + $3 * interval '1 second', revision = $4
-    WHERE a.id = $1 AND a.agent_id = $2 AND a.state = 'active'
+    WHERE NOT EXISTS (SELECT FROM network_agent_health h WHERE h.id=a.agent_id AND h.proxy_disabled) AND a.id = $1 AND a.agent_id = $2 AND a.state = 'active'
      AND a.expires_at > clock_timestamp()
      AND EXISTS (SELECT 1 FROM network_domain_policies d WHERE d.domain = a.domain 
       AND ((a.type = 'sni' AND d.mode = 'hijack')

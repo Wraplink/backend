@@ -49,7 +49,7 @@ func mutateAllocations(ctx context.Context, db allocationTransactionDB, mutate f
    AND a.destination_port_end = COALESCE(r.destination_port_end,0)
    AND d.mode = 'route' AND i.enabled
    AND i.last_seen_at > now() - interval '2 minutes'
-   AND h.status = 'online' AND h.last_seen_at > now() - interval '2 minutes'
+   AND NOT h.proxy_disabled AND network_node_synced('edge',h.id) AND h.status = 'online' AND h.last_seen_at > now() - interval '2 minutes'
  ) THEN 'active' ELSE 'pending' END, updated_at = now()
  WHERE r.state IN ('active','provisioning','pending')
  AND (r.state = 'active' OR EXISTS (

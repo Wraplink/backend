@@ -17,7 +17,7 @@ import (
 )
 
 const eligibleInventory = `i.enabled AND i.last_seen_at > now() - $1::interval
- AND h.status = 'online' AND h.route_capacity > 0
+ AND NOT h.proxy_disabled AND network_node_synced('edge',h.id) AND h.status = 'online' AND h.route_capacity > 0
  AND h.last_seen_at > now() - $1::interval`
 
 // routeActivationTTL controls how long an acknowledged route can remain active
@@ -114,7 +114,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
      AND (a.updated_at < now() - $2::interval
        OR i.enabled=false OR i.last_seen_at IS NULL
        OR i.last_seen_at <= now() - $1::interval
-       OR h.id IS NULL OR h.status <> 'online'
+       OR h.proxy_disabled OR h.id IS NULL OR h.status <> 'online'
        OR h.last_seen_at <= now() - $1::interval)`, fmt.Sprintf("%f seconds", offlineAfter.Seconds()), fmt.Sprintf("%f seconds", routeActivationTTL().Seconds())); err != nil {
 		return err
 	}

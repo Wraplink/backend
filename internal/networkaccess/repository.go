@@ -89,7 +89,7 @@ func (r *Repository) AgentCapacity(ctx context.Context, offlineAfter time.Durati
 		COALESCE(bool_or(sni_capacity > 0), false),
 		COALESCE(bool_or(route_capacity > 0), false)
 		FROM network_agent_health
-		WHERE status = 'online' AND last_seen_at > now() - ($1::double precision * interval '1 second')`, offlineAfter.Seconds()).Scan(&sni, &route)
+		WHERE NOT proxy_disabled AND network_node_synced('edge',id) AND status = 'online' AND last_seen_at > now() - ($1::double precision * interval '1 second')`, offlineAfter.Seconds()).Scan(&sni, &route)
 	return sni, route, err
 }
 

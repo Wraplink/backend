@@ -37,7 +37,7 @@ func (s Store) issueTicket(ctx context.Context, node string, g Grant) (Grant, er
 	tag, err := s.DB.Exec(ctx, `INSERT INTO proxy_tunnel_tickets
 		(tunnel_id,node_id,credential_id,subscription_id,secret_hash,expires_at)
 		SELECT $1,$2,$3,$4,$5,$6
-	WHERE NOT EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=$2 AND n.proxy_disabled)`, g.TunnelID, node, g.CredentialID, g.SubscriptionID, hash[:], g.ExpiresAt)
+	WHERE EXISTS (SELECT 1 FROM network_agent_health n WHERE n.id=$2 AND NOT n.proxy_disabled AND network_node_synced('proxy',n.id) FOR SHARE)`, g.TunnelID, node, g.CredentialID, g.SubscriptionID, hash[:], g.ExpiresAt)
 	if err != nil {
 		return Grant{}, err
 	}

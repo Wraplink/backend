@@ -71,7 +71,10 @@ func (s *Service) Access(
 	connection.DNSServers = append([]string(nil), s.connection.DNSServers...)
 	if s.dnsControls != nil {
 		registeredDNS := s.dnsControls.SelectAddresses(2, s.dnsControlOfflineAfter)
-		result.DNSRegistryReady = len(registeredDNS) > 0
+		var allowed []string
+ if err:=s.repository.db.QueryRow(ctx,`SELECT ARRAY(SELECT ip FROM unnest($1::text[]) ip WHERE NOT EXISTS(SELECT FROM network_dns_admin WHERE (disabled OR NOT network_node_synced('dns',id)) AND ip=ANY(addresses)))`,connection.DNSServers).Scan(&allowed);err!=nil{return nil,err}
+ connection.DNSServers=allowed
+ result.DNSRegistryReady = len(registeredDNS) > 0
 		connection.DNSServers = mergeDNSServers(
 			registeredDNS,
 			connection.DNSServers,

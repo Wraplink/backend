@@ -50,7 +50,7 @@ func ReconcileAllocations(ctx context.Context, db allocationTransactionDB) error
   FROM network_domain_policies d
   JOIN network_route_assignments r ON r.domain = d.domain
   JOIN network_route_agent_ips i ON i.id = r.agent_ip_id
-  WHERE d.mode = 'route' AND i.enabled AND r.state <> 'releasing'
+  WHERE d.mode = 'route' AND i.enabled AND EXISTS (SELECT FROM network_agent_health h WHERE h.id=i.agent_id AND NOT h.proxy_disabled) AND r.state <> 'releasing'
     AND NOT EXISTS (SELECT 1 FROM network_allocations a WHERE a.domain = d.domain AND a.type = 'route')
   ON CONFLICT DO NOTHING
   `, revision)

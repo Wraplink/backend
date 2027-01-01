@@ -2,6 +2,7 @@ package proxycredentials
 
 import (
 	"backend/internal/networksessions"
+	"backend/internal/nodestatus"
 	"github.com/google/uuid"
 	"net/http"
 )
@@ -28,12 +29,21 @@ func (h *Handler) Commands(w http.ResponseWriter, r *http.Request) {
 	for _, c := range commands {
 		out = append(out, map[string]string{"commandId": c.ID.String(), "agentSessionId": c.AgentSessionID})
 	}
+	disabled, version, err := nodestatus.Exchange(r, h.Store.DB, "proxy", in.Node)
+	if err != nil {
+		respond(w, 503, map[string]string{"error": "node state unavailable"})
+		return
+	}
+	if !disabled && h.Store.recoverBindings(r.Context(), in.Node) != nil {
+		respond(w, 503, map[string]string{"error": "recovery unavailable"})
+		return
+	}
 	ids, err := h.Store.pending(r.Context(), in.Node)
 	if err != nil {
 		respond(w, 503, map[string]string{"error": "unavailable"})
 		return
 	}
-	respond(w, 200, map[string]any{"commands": out, "bindings": ids})
+	respond(w, 200, map[string]any{"commands": out, "disabled": disabled, "version": version, "bindings": ids})
 }
 func (h *Handler) Acknowledge(w http.ResponseWriter, r *http.Request) {
 	var in struct {
