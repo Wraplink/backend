@@ -261,5 +261,8 @@ func (h *Handler) SelectEdge(w http.ResponseWriter, r *http.Request) {
 		unavailable("commit")
 		return
 	}
+	if !in.Probe && old != "" && id != old {
+		slog.InfoContext(ctx, "edge session reassigned", "previous_node", old, "node_id", id)
+	}
 	writeJSON(w, 200, map[string]string{"agent": id})
 }

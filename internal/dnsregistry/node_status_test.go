@@ -2,6 +2,7 @@ package dnsregistry
 
 import (
 	"backend/internal/requestcontext"
+	"backend/internal/routeinventory"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -177,4 +178,84 @@ func TestDNSLifecyclePostgres(t *testing.T) {
 	check(false)
 	register(current)
 	check(true)
+}
+
+func TestAdministrativeRouteFailoverPostgres(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("needs PostgreSQL")
+	}
+	ctx := requestcontext.WithUserID(t.Context(), uuid.New())
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, protocol := range []string{"tcp", "udp", "tcp_udp"} {
+		t.Run(protocol, func(t *testing.T) {
+			old, spare := uuid.NewString(), uuid.NewString()
+			domain := old + ".example"
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := db.Exec(ctx, q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, id := range []string{old, spare} {
+				exec("INSERT INTO network_agent_health(id,route_capacity,status) VALUES($1,1,'online')", id)
+				defer db.Exec(ctx, "DELETE FROM network_agent_health WHERE id=$1", id)
+				defer db.Exec(ctx, "DELETE FROM network_node_events WHERE node_id=$1", id)
+				exec("INSERT INTO network_route_agent_ips(agent_id,public_ip,last_seen_at) VALUES($1,$2::inet,now())", id, fmt.Sprintf("198.51.100.%d", 220+i))
+				defer db.Exec(ctx, "DELETE FROM network_route_agent_ips WHERE agent_id=$1", id)
+			}
+			exec(`INSERT INTO network_domain_policies(domain,mode,route) VALUES($1,'route',jsonb_build_object('protocol',$2::text,'destination_ip','192.0.2.2'))`, domain, protocol)
+			defer db.Exec(ctx, "DELETE FROM network_domain_policies WHERE domain=$1", domain)
+			exec(`INSERT INTO network_route_assignments(domain,agent_ip_id,destination_ip,protocol,state) SELECT $1,id,'192.0.2.2',$3,'active' FROM network_route_agent_ips WHERE agent_id=$2`, domain, old, protocol)
+			defer db.Exec(ctx, "DELETE FROM network_route_assignments WHERE domain=$1", domain)
+			defer db.Exec(ctx, "DELETE FROM network_allocations WHERE domain=$1", domain)
+			lease := uuid.NewString()
+			exec(`INSERT INTO network_allocations(id,domain,type,state,agent_id,address,generation,destination_ip,protocol,revision,expires_at) VALUES ($1,$2,'route','active',$3,'198.51.100.220',1,'192.0.2.2',$4,0,now()+interval '1 minute')`, lease, domain, old, protocol)
+			h := NewHandler(NewStore(), "test", time.Minute, db)
+			router := chi.NewRouter()
+			router.Put("/{type}/{id}", h.NodeStatus)
+			change := func(id string, enabled bool) {
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, httptest.NewRequest("PUT", "/edge/"+id, strings.NewReader(fmt.Sprintf(`{"enabled":%t}`, enabled))).WithContext(ctx))
+				if rec.Code != 202 {
+					t.Fatal(rec.Code, rec.Body)
+				}
+			}
+			check := func(want string) {
+				if err := routeinventory.Reconcile(ctx, db, time.Minute, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcileAllocations(ctx, db); err != nil {
+					t.Fatal(err)
+				}
+				var got string
+				if err := db.QueryRow(ctx, `SELECT coalesce((SELECT agent_id FROM network_allocations WHERE domain=$1 AND protocol=$2),'')`, domain, protocol).Scan(&got); err != nil || got != want {
+					t.Fatalf("route %s owner %s want %s: %v", protocol, got, want, err)
+				}
+			}
+			change(old, false)
+			releases, err := RenewAllocations(ctx, db, old, []string{lease}, time.Minute)
+			if err != nil || len(releases) != 1 {
+				t.Fatal(releases, err)
+			}
+			check(spare)
+			change(spare, false)
+			check("")
+			change(old, true)
+			check("")
+			var version int64
+			if err := db.QueryRow(ctx, "SELECT max(seq) FROM network_node_events WHERE node_id=$1", old).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest("POST", "/", strings.NewReader(`{"agent_id":"`+old+`"}`))
+			req.Header.Set("X-Network-Control-Key", "test")
+			req.Header.Set("X-Node-Applied", strconv.FormatInt(version, 10))
+			h.HeartbeatAgent(httptest.NewRecorder(), req)
+			check(old)
+		})
+	}
 }

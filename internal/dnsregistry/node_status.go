@@ -6,6 +6,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -58,7 +59,12 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	tx, err := h.db.Begin(ctx)
+	opts := pgx.TxOptions{}
+	if in.Enabled == nil {
+		opts.IsoLevel = pgx.RepeatableRead
+		opts.AccessMode = pgx.ReadOnly
+	}
+	tx, err := h.db.BeginTx(ctx, opts)
 	if err != nil {
 		fail()
 		return
@@ -216,6 +222,15 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 	if tx.Commit(ctx) != nil {
 		fail()
 		return
+	}
+	if changed {
+		slog.InfoContext(ctx, "node administrative status changed", "kind", kind, "node_id", id, "actor", actor, "enabled", out.Enabled, "sessions", out.Sessions, "routes", out.Routes, "allocations", out.Allocations)
+		if !out.Enabled && !out.Alternative {
+			slog.WarnContext(ctx, "no eligible replacement", "kind", kind, "node_id", id, "actor", actor)
+		}
+		if !out.Enabled && kind == "proxy" {
+			slog.InfoContext(ctx, "proxy authorizations revoked", "node_id", id, "actor", actor, "sessions", out.Sessions)
+		}
 	}
 	code := 200
 	if in.Enabled != nil && out.Pending {

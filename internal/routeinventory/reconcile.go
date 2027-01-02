@@ -193,6 +193,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 			return err
 		}
 	}
+	reassigned := map[string]int{}
 	for _, a := range next {
 		var raw []byte
 		err = tx.QueryRow(ctx, "SELECT route FROM network_domain_policies WHERE domain=$1", a.Domain).Scan(&raw)
@@ -249,6 +250,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 			}
 		}
 		if oldBinding {
+			reassigned[a.AgentID]++
 			_, err = tx.Exec(ctx, `UPDATE network_route_assignments SET
      agent_ip_id=(SELECT id FROM network_route_agent_ips WHERE agent_id=$6 AND public_ip=$7::inet),
      destination_ip=$2::inet,protocol=$3,
@@ -268,7 +270,13 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	for id, count := range reassigned {
+		slog.InfoContext(ctx, "route reassigned", "node_id", id, "routes", count)
+	}
+	return nil
 }
 
 func matchingDestinations(addresses []string, publicIP string) []string {

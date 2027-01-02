@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -145,6 +146,18 @@ func TestEdgeSelectionPostgres(t *testing.T) {
 	exec("UPDATE network_edge_affinity SET selected_at=now()-interval '10 minutes' WHERE entitlement_id=$1", id)
 	if selectAgent("limit.invalid") != "" {
 		t.Fatal("replacement limit bypass")
+	}
+	// Administrative revocation supersedes a switch limit and removes the old binding.
+	router := chi.NewRouter()
+	router.Put("/{type}/{id}", h.NodeStatus)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("PUT", "/edge/"+replacement, bytes.NewBufferString(`{"enabled":false}`)).WithContext(requestcontext.WithUserID(ctx, id)))
+	defer db.Exec(ctx, "DELETE FROM network_node_events WHERE node_id=$1", replacement)
+	if rec.Code != 202 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	if got := selectAgent("after-disable.invalid"); got != answers[0] {
+		t.Fatalf("disabled affinity retained: %q", got)
 	}
 	var audit int
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM network_edge_settings_audit WHERE actor=$1", id).Scan(&audit); err != nil || audit != 1 {

@@ -48,4 +48,4 @@ jobs:
       - name: Run shared allocation lifecycle integration tests
         run: go test ./internal/dnsregistry -run '^TestShared(Route|SNI)LifecyclePostgres$' -count=1 -v
       - name: Check administrative exclusions, DNS restart and proxy replacement
-        run: go test -p 1 ./internal/dnsregistry ./internal/proxycredentials -run '^Test(NodeLifecycle|DNSLifecycle|ProxyIPLifecycle)Postgres$' -count=1 -v
+        run: go test -p 1 ./internal/dnsregistry ./internal/proxycredentials -run '^Test(NodeLifecycle|DNSLifecycle|AdministrativeRouteFailover|ProxyIPLifecycle)Postgres$' -count=1 -v
