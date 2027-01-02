@@ -70,8 +70,8 @@ def main(base, target):
                 else:
                     sql[path] = blob
     combined = index(sql)
-    if not set(range(139, 153)) <= combined.keys():
-        raise SystemExit("Missing migration between 139 and 152")
+    if not set(range(139, 154)) <= combined.keys():
+        raise SystemExit("Missing migration between 139 and 153")
     manifest = Path("scripts/edge-release.sha256").read_text().splitlines()
     actual = [hashlib.sha256(sql[p]).hexdigest() + "  " + p for p in sorted(sql)]
     if actual != sorted(manifest, key=lambda line: line.split()[1]):

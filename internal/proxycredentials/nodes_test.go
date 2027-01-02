@@ -52,6 +52,7 @@ func TestProxyNodeIPv4EndpointsPostgres(t *testing.T) {
 		if err := store.RegisterNode(ctx, node, "test", 16, 8080, 1081); err != nil {
 			t.Fatal(err)
 		}
+		enableTestNode(t, store, node)
 		defer pool.Exec(ctx, "DELETE FROM network_agent_health WHERE id=$1", node)
 	}
 
@@ -90,5 +91,24 @@ func TestProxyNodeIPv4EndpointsPostgres(t *testing.T) {
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing endpoints: %v", expected)
+	}
+}
+
+// Exercise registration before preparing a validated fixture for data-plane tests.
+func enableTestNode(t *testing.T, s Store, id string) {
+	t.Helper()
+	var disabled bool
+	var validation string
+	if err := s.DB.QueryRow(t.Context(), "SELECT proxy_disabled,validation FROM network_agent_health WHERE id=$1", id).Scan(&disabled, &validation); err != nil {
+		t.Fatal(err)
+	}
+	if validation == "passed" && !disabled {
+		return
+	}
+	if !disabled || validation != "pending" {
+		t.Fatal("unexpected initial registration", disabled, validation)
+	}
+	if _, err := s.DB.Exec(t.Context(), "UPDATE network_agent_health SET proxy_disabled=false,validation='passed' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -185,3 +185,7 @@ Operators must create and verify a platform database backup before resetting.
 See [session edge selection](docs/edge-affinity.md) for migration 149, API contracts, audit records, health controls and isolated load tests.
 
 See [Administrative node lifecycle](docs/node-lifecycle.md) for permissions, failover and schema 152.
+
+## Centralized provisioning
+
+See the [Platform operator guide](https://github.com/Wraplink/platform/blob/main/docs/node-provisioning.md) before installing or upgrading. Preserve existing IDs and environment files. Stage existing DNS identities on schema 152 before Backend migration 153. New registrations on the upgraded Backend remain disabled while heartbeats and configuration sync continue. Complete controlled validation from Platform, then explicitly enable in Network administration or the wizard. Never store real environment files, private keys or inventory in Git.

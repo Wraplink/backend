@@ -479,6 +479,7 @@ func testBinding(t *testing.T, s Store, user uuid.UUID, node, ip string) Grant {
 	if err := s.RegisterNode(ctx, node, "test", 32, 8080); err != nil {
 		t.Fatal(err)
 	}
+	enableTestNode(t, s, node)
 	repo := networkentitlement.NewRepository(s.DB)
 	if err := repo.SetMode(ctx, user, networkentitlement.ConnectionModeProxy); err != nil {
 		t.Fatal(err)

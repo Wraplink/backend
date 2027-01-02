@@ -158,6 +158,10 @@ func TestDNSLifecyclePostgres(t *testing.T) {
 			t.Fatalf("expected allocation eligibility %v, got %v", want, got)
 		}
 	}
+	// Simulate a DNS identity captured by the schema-152 Backend before cutover.
+	if _, err := db.Exec(ctx, "INSERT INTO network_dns_admin(id,addresses) VALUES($1,ARRAY['192.0.2.88'])", id); err != nil {
+		t.Fatal(err)
+	}
 	register(0)
 	check(true)
 	change(false)

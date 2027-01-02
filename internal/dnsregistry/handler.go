@@ -74,7 +74,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	if h.db != nil {
 		var blocked, excluded []string
-		_, err := h.db.Exec(r.Context(), `INSERT INTO network_dns_admin(id,addresses,region) VALUES($1,$2,$3)
+		_, err := h.db.Exec(r.Context(), `INSERT INTO network_dns_admin(id,addresses,region,disabled,validation) VALUES($1,$2,$3,true,'pending')
  ON CONFLICT(id) DO UPDATE SET addresses=excluded.addresses,region=excluded.region,last_seen_at=clock_timestamp()`, node.ID, node.Addresses, node.Region)
 		if err == nil {
 			err = h.db.QueryRow(r.Context(), `SELECT ARRAY(

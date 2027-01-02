@@ -93,8 +93,8 @@ func (s Store) registerNode(ctx context.Context, node, region string, capacity i
 	if (udp && socksPort == 0) || len(node) < 7 || len(node) > 128 || node[:6] != "proxy-" || len(region) == 0 || len(region) > 64 || capacity < 1 || capacity > 1000000 || httpPort < 0 || httpPort > 65535 || socksPort < 0 || socksPort > 65535 || (socksPort != 0 && socksPort == httpPort) {
 		return errors.New("invalid proxy node")
 	}
-	tag, err := s.DB.Exec(ctx, `INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,last_seen_at,proxy_capacity,proxy_http_port,proxy_socks5_port,proxy_socks5_udp)
- VALUES($1,$2,0,0,'online',now(),$3,$4,$5,$6)
+	tag, err := s.DB.Exec(ctx, `INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,last_seen_at,proxy_capacity,proxy_http_port,proxy_socks5_port,proxy_socks5_udp,proxy_disabled,validation)
+ VALUES($1,$2,0,0,'online',now(),$3,$4,$5,$6,true,'pending')
  ON CONFLICT(id) DO UPDATE SET last_seen_at=now(),status='online',proxy_capacity=EXCLUDED.proxy_capacity,proxy_http_port=EXCLUDED.proxy_http_port,proxy_socks5_port=EXCLUDED.proxy_socks5_port,proxy_socks5_udp=EXCLUDED.proxy_socks5_udp
  WHERE network_agent_health.region=EXCLUDED.region AND network_agent_health.sni_capacity=0 AND network_agent_health.route_capacity=0`, node, region, capacity, httpPort, socksPort, udp)
 	if err != nil {
