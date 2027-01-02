@@ -56,6 +56,7 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 		if err := store.RegisterNode(ctx, id, "test", 16, 8080); err != nil {
 			t.Fatal(err)
 		}
+		enableTestNode(t, store, id)
 		defer pool.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", id)
 	}
 	stop := testPoll(store, node)

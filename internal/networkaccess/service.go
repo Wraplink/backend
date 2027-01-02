@@ -4,6 +4,7 @@ import (
 	"backend/internal/dnsregistry"
 	"context"
 	"math"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -56,25 +57,28 @@ func (s *Service) Access(
 	}
 
 	result := &AccessInfo{
-		SubscriptionID: state.ID,
-		PlanCode:       state.PlanCode,
-		Status:         accessStatus(state, time.Now()),
-		DataLimitBytes: state.DataLimitBytes,
-        UnlimitedBandwidth: state.UnlimitedBandwidth,
-		UsedBytes:      state.UsedBytes,
-		RemainingBytes: remaining,
-		StartsAt:       *state.StartsAt,
-		ExpiresAt:      *state.ExpiresAt,
+		SubscriptionID:     state.ID,
+		PlanCode:           state.PlanCode,
+		Status:             accessStatus(state, time.Now()),
+		DataLimitBytes:     state.DataLimitBytes,
+		UnlimitedBandwidth: state.UnlimitedBandwidth,
+		UsedBytes:          state.UsedBytes,
+		RemainingBytes:     remaining,
+		StartsAt:           *state.StartsAt,
+		ExpiresAt:          *state.ExpiresAt,
 	}
 
 	connection := s.connection
 	connection.DNSServers = append([]string(nil), s.connection.DNSServers...)
 	if s.dnsControls != nil {
 		registeredDNS := s.dnsControls.SelectAddresses(2, s.dnsControlOfflineAfter)
-		var allowed []string
- if err:=s.repository.db.QueryRow(ctx,`SELECT ARRAY(SELECT ip FROM unnest($1::text[]) ip WHERE NOT EXISTS(SELECT FROM network_dns_admin WHERE (disabled OR NOT network_node_synced('dns',id)) AND ip=ANY(addresses)))`,connection.DNSServers).Scan(&allowed);err!=nil{return nil,err}
- connection.DNSServers=allowed
- result.DNSRegistryReady = len(registeredDNS) > 0
+		var blocked []string
+		if err := s.repository.db.QueryRow(ctx, `SELECT ARRAY(SELECT unnest(addresses) FROM network_dns_admin WHERE disabled OR NOT network_node_synced('dns',id))`).Scan(&blocked); err != nil {
+			return nil, err
+		}
+		connection.DNSServers = excludeDNS(connection.DNSServers, blocked)
+		registeredDNS = excludeDNS(registeredDNS, blocked)
+		result.DNSRegistryReady = len(registeredDNS) > 0
 		connection.DNSServers = mergeDNSServers(
 			registeredDNS,
 			connection.DNSServers,
@@ -139,17 +143,17 @@ func (s *Service) Usage(
 	}
 
 	return &UsageSummary{
-		SubscriptionID: state.ID,
-		PlanCode:       state.PlanCode,
-		Status:         accessStatus(state, time.Now()),
-		DataLimitBytes: state.DataLimitBytes,
-        UnlimitedBandwidth: state.UnlimitedBandwidth,
-		UsedBytes:      state.UsedBytes,
-		RemainingBytes: remaining,
-		PercentUsed:    percent,
-		StartsAt:       *state.StartsAt,
-		ExpiresAt:      *state.ExpiresAt,
-		Daily:          daily,
+		SubscriptionID:     state.ID,
+		PlanCode:           state.PlanCode,
+		Status:             accessStatus(state, time.Now()),
+		DataLimitBytes:     state.DataLimitBytes,
+		UnlimitedBandwidth: state.UnlimitedBandwidth,
+		UsedBytes:          state.UsedBytes,
+		RemainingBytes:     remaining,
+		PercentUsed:        percent,
+		StartsAt:           *state.StartsAt,
+		ExpiresAt:          *state.ExpiresAt,
+		Daily:              daily,
 	}, nil
 }
 
@@ -247,4 +251,25 @@ func normalizeUsageDays(days int) int {
 		return maxUsageDays
 	}
 	return days
+}
+
+func excludeDNS(servers, blocked []string) []string {
+	denied := make(map[netip.Addr]bool)
+	for _, ip := range blocked {
+		if a, err := netip.ParseAddr(ip); err == nil {
+			denied[a.Unmap()] = true
+		}
+	}
+	result := make([]string, 0, len(servers))
+	for _, server := range servers {
+		host := strings.TrimSpace(server)
+		addr, _ := netip.ParseAddr(strings.Trim(host, "[]"))
+		if endpoint, err := netip.ParseAddrPort(host); err == nil {
+			addr = endpoint.Addr()
+		}
+		if !denied[addr.WithZone("").Unmap()] {
+			result = append(result, server)
+		}
+	}
+	return result
 }

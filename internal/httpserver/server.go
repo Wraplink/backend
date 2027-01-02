@@ -251,7 +251,8 @@ func NewRouter(
 		}
 		r.Get("/nodes/{type}/{id}/status", nodeStatus)
 		r.Put("/nodes/{type}/{id}/status", nodeStatus)
-		monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
+		monitor.Get("/node-lifecycle", dnsRegistryHandler.LifecycleVersion)
+  monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
 		if onlineHandler != nil {
 			online := onlineHandler
 			r.With(paymentsHandler.SectionMiddleware("sessions_view")).Get("/sessions", online.ListSessions)

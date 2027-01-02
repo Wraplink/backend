@@ -73,10 +73,10 @@ func (h *Handler) RegisterAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, "invalid agent identity or capacity")
 		return
 	}
-	_, err := h.db.Exec(r.Context(), `INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,revision,diagnostics)
- VALUES ($1,$2,$3,$4,'online',now(),now(),nextval('network_agent_health_revision_seq'),$5)
+	_, err := h.db.Exec(r.Context(), `INSERT INTO network_agent_health(id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,revision,diagnostics,proxy_disabled,validation)
+ VALUES ($1,$2,$3,$4,'online',now(),now(),nextval('network_agent_health_revision_seq'),$5,true,'pending')
  ON CONFLICT (id) DO UPDATE SET region=EXCLUDED.region,sni_capacity=EXCLUDED.sni_capacity,route_capacity=EXCLUDED.route_capacity,
- status='online',last_seen_at=now(),diagnostics=EXCLUDED.diagnostics,revision=nextval('network_agent_health_revision_seq')`, req.ID, req.Region, req.Capacity.SNI, req.Capacity.Route, req.Diagnostics)
+ status='online',last_seen_at=now(),diagnostics=EXCLUDED.diagnostics,revision=nextval('network_agent_health_revision_seq') WHERE network_agent_health.proxy_capacity IS NULL`, req.ID, req.Region, req.Capacity.SNI, req.Capacity.Route, req.Diagnostics)
 	if err != nil {
 		writeJSONError(w, 500, "agent registration failed")
 		return

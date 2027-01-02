@@ -13,6 +13,10 @@ import (
 )
 
 type nodeImpact struct {
+	Registered  bool       `json:"registered"`
+	Online      bool       `json:"online"`
+	Healthy     bool       `json:"healthy"`
+	Validation  string     `json:"validation"`
 	Eligible    bool       `json:"eligible"`
 	Alternative bool       `json:"alternative"`
 	Exclusion   string     `json:"exclusion"`
@@ -39,18 +43,19 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Enabled *bool  `json:"enabled"`
-		Reason  string `json:"reason"`
+		Enabled    *bool  `json:"enabled"`
+		Validation string `json:"validation"`
+		Reason     string `json:"reason"`
 	}
 	if r.Method == http.MethodPut {
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		d.DisallowUnknownFields()
-		if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF || in.Enabled == nil || len([]rune(in.Reason)) > 500 {
+		if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF || (in.Enabled == nil) == (in.Validation == "") || (in.Validation != "" && in.Validation != "passed" && in.Validation != "failed") || len([]rune(in.Reason)) > 500 {
 			writeJSONError(w, 400, "invalid status")
 			return
 		}
 		in.Reason = strings.TrimSpace(in.Reason)
-		if *in.Enabled {
+		if in.Enabled != nil && *in.Enabled {
 			in.Reason = ""
 		}
 	}
@@ -60,7 +65,7 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := pgx.TxOptions{}
-	if in.Enabled == nil {
+	if r.Method == http.MethodGet {
 		opts.IsoLevel = pgx.RepeatableRead
 		opts.AccessMode = pgx.ReadOnly
 	}
@@ -72,7 +77,7 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	var out nodeImpact
 	lock := ""
-	if in.Enabled != nil {
+	if r.Method == http.MethodPut {
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(722311)"); err != nil {
 			fail()
 			return
@@ -83,10 +88,12 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		lock = " FOR UPDATE"
 	}
+	var seen time.Time
+	var status = "online"
 	if kind == "dns" {
-		err = tx.QueryRow(ctx, "SELECT NOT disabled FROM network_dns_admin WHERE id=$1"+lock, id).Scan(&out.Enabled)
+		err = tx.QueryRow(ctx, "SELECT NOT disabled,validation,last_seen_at FROM network_dns_admin WHERE id=$1"+lock, id).Scan(&out.Enabled, &out.Validation, &seen)
 	} else {
-		err = tx.QueryRow(ctx, "SELECT NOT proxy_disabled FROM network_agent_health WHERE id=$1 AND (proxy_capacity IS NOT NULL)=$2"+lock, id, kind == "proxy").Scan(&out.Enabled)
+		err = tx.QueryRow(ctx, "SELECT NOT proxy_disabled,validation,last_seen_at,status FROM network_agent_health WHERE id=$1 AND (proxy_capacity IS NOT NULL)=$2"+lock, id, kind == "proxy").Scan(&out.Enabled, &out.Validation, &seen, &status)
 	}
 	if err == pgx.ErrNoRows {
 		writeJSONError(w, 404, "node not found")
@@ -105,6 +112,32 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
+	}
+	out.Registered = true
+	out.Online = agentOnline(status, seen, h.offlineAfter)
+	if in.Validation != "" {
+		if out.Enabled || (in.Validation == "passed" && !out.Online) {
+			writeJSONError(w, 409, "disable before validation and verify a fresh heartbeat")
+			return
+		}
+		q := "UPDATE network_agent_health SET validation=$2 WHERE id=$1"
+		if kind == "dns" {
+			q = "UPDATE network_dns_admin SET validation=$2 WHERE id=$1"
+		}
+		if _, err = tx.Exec(ctx, q, id, in.Validation); err != nil {
+			fail()
+			return
+		}
+		if _, err = tx.Exec(ctx, "INSERT INTO network_validation_events(kind,node_id,actor,result) VALUES($1,$2,$3,$4)", kind, id, actor, in.Validation); err != nil {
+			fail()
+			return
+		}
+		out.Validation = in.Validation
+	}
+	out.Healthy = out.Online && out.Validation != "failed"
+	if in.Enabled != nil && *in.Enabled && !out.Enabled && (!out.Healthy || out.Validation == "pending") {
+		writeJSONError(w, 409, "fresh heartbeat and successful validation required")
+		return
 	}
 	changed := in.Enabled != nil && *in.Enabled != out.Enabled
 	if changed {
@@ -237,4 +270,18 @@ func (h *Handler) NodeStatus(w http.ResponseWriter, r *http.Request) {
 		code = 202
 	}
 	writeJSON(w, code, out)
+}
+
+// LifecycleVersion is a pre-deploy guard against older databases and binaries.
+func (h *Handler) LifecycleVersion(w http.ResponseWriter, r *http.Request) {
+	if h.db == nil {
+		writeJSONError(w, 503, "registry unavailable")
+		return
+	}
+	if _, err := h.db.Exec(r.Context(), "SELECT n.validation,h.proxy_disabled,h.validation FROM network_dns_admin n,network_agent_health h LIMIT 0"); err != nil {
+		writeJSONError(w, 503, "migration required")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"version": 1, "schema": 153, "disabledByDefault": true})
 }
