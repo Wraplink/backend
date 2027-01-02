@@ -154,10 +154,13 @@ func (r *Repository) activateOnce(
 		// TLS is mandatory on registered proxies. Optional plaintext ports must match live advertisements.
 		err := tx.QueryRow(ctx, `SELECT n.id FROM ready_proxy_ip_nodes n JOIN network_agent_health h ON h.id=n.id
  LEFT JOIN proxy_node_endpoints e ON e.node_id=n.id
- WHERE n.id=$1 AND CASE $2::text
+ WHERE n.id=$1 AND NOT h.proxy_disabled AND network_node_synced('proxy',h.id)
+ AND (h.proxy_capacity>(SELECT count(*) FROM proxy_credentials c WHERE c.proxy_node_id=h.id AND c.revoked_at IS NULL AND c.user_id<>$3)
+ OR EXISTS(SELECT FROM proxy_credentials c WHERE c.user_id=$3 AND c.proxy_node_id=h.id AND c.revoked_at IS NULL))
+ AND CASE $2::text
  WHEN 'http' THEN h.proxy_http_port>0 AND (e.node_id IS NULL OR e.http_port=h.proxy_http_port)
  WHEN 'plain' THEN h.proxy_socks5_port>0 AND (e.node_id IS NULL OR (e.public_ipv4 IS NOT NULL AND h.proxy_socks5_port NOT IN(e.https_port,e.socks_port,e.http_port)))
- WHEN 'tls' THEN true WHEN 'https' THEN true ELSE false END`, selection.Node, selection.Protocol).Scan(&node)
+ WHEN 'tls' THEN true WHEN 'https' THEN true ELSE false END FOR UPDATE OF h`, selection.Node, selection.Protocol,userID).Scan(&node)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrProxyUnavailable
 		}
@@ -459,6 +462,9 @@ func (r *Repository) deactivateOnce(ctx context.Context, userID uuid.UUID) error
 func bindProxyIP(ctx context.Context, tx pgx.Tx, mode ConnectionMode, node, protocol string, user, entitlement uuid.UUID) error {
 	if mode != ConnectionModeProxy {
 		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM network_proxy_recovery WHERE entitlement_id=$1", entitlement); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE proxy_credentials SET revoked_at=now() WHERE entitlement_id=$1 AND revoked_at IS NULL AND (proxy_node_id IS DISTINCT FROM $2 OR proxy_protocol IS DISTINCT FROM $3 OR (applied_at IS NULL AND created_at<=now()-interval '6 seconds'))`, entitlement, node, protocol); err != nil {
 		return err

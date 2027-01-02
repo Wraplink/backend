@@ -57,7 +57,7 @@ func (h *Handler) listNodes(w http.ResponseWriter, r *http.Request, admin bool) 
 		return
 	}
 	if !admin {
-		nodes = slices.DeleteFunc(nodes, func(n nodeStatus) bool { return n.Host == "" })
+		nodes = slices.DeleteFunc(nodes, func(n nodeStatus) bool { return n.Disabled || n.Host == "" })
 	}
 	respond(w, http.StatusOK, nodes)
 }
@@ -96,9 +96,9 @@ func (h *Handler) applyNodeHealth(ctx context.Context, nodes *[]nodeStatus, admi
 		if n.HTTPPort == 0 && host == nil {
 			n.HTTPPort = n.HTTPReportedPort
 		}
-		n.Online = n.Online && !n.Disabled
-		n.HTTPReady = n.PublicIPv4 != "" && n.Online && n.HTTPReportedPort > 0 && n.HTTPPort == n.HTTPReportedPort
-		n.SOCKS5Ready = n.PublicIPv4 != "" && n.Online && n.SOCKS5Port > 0 && n.SOCKS5Port != n.HTTPSPort && n.SOCKS5Port != n.SOCKSPort && n.SOCKS5Port != n.HTTPPort
+		ready := n.Online && !n.Disabled
+		n.HTTPReady = n.PublicIPv4 != "" && ready && n.HTTPReportedPort > 0 && n.HTTPPort == n.HTTPReportedPort
+		n.SOCKS5Ready = n.PublicIPv4 != "" && ready && n.SOCKS5Port > 0 && n.SOCKS5Port != n.HTTPSPort && n.SOCKS5Port != n.SOCKSPort && n.SOCKS5Port != n.HTTPPort
 		n.SOCKS5UDPReady = n.SOCKS5UDPReady && n.SOCKS5Ready
 		if !admin && !n.SOCKS5Ready {
 			n.SOCKS5Port = 0

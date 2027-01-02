@@ -236,6 +236,21 @@ func NewRouter(
 		monitor.Get("/dns-controls", dnsRegistryHandler.AdminNodes)
 		r.With(paymentsHandler.SectionMiddleware("dns_view")).Get("/dns-queries", dnsRegistryHandler.AdminDNSQueries)
 		r.With(paymentsHandler.SectionMiddleware("dns_clear")).Delete("/dns-queries", dnsRegistryHandler.AdminClearDNSQueries)
+		nodeStatus := func(w http.ResponseWriter, req *http.Request) {
+			permission := payments.PermissionNetworkMonitor
+			if req.Method == http.MethodPut {
+				permission = "nodes_delete"
+			}
+			if chi.URLParam(req, "type") == "proxy" {
+				permission = "proxy_view"
+				if req.Method == http.MethodPut {
+					permission = "proxy_update"
+				}
+			}
+			paymentsHandler.SectionMiddleware(permission)(http.HandlerFunc(dnsRegistryHandler.NodeStatus)).ServeHTTP(w, req)
+		}
+		r.Get("/nodes/{type}/{id}/status", nodeStatus)
+		r.Put("/nodes/{type}/{id}/status", nodeStatus)
 		monitor.Get("/agents", dnsRegistryHandler.AdminAgents)
 		if onlineHandler != nil {
 			online := onlineHandler

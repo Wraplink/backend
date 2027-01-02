@@ -17,7 +17,7 @@ import (
 )
 
 const eligibleInventory = `i.enabled AND i.last_seen_at > now() - $1::interval
- AND h.status = 'online' AND h.route_capacity > 0
+ AND NOT h.proxy_disabled AND network_node_synced('edge',h.id) AND h.status = 'online' AND h.route_capacity > 0
  AND h.last_seen_at > now() - $1::interval`
 
 // routeActivationTTL controls how long an acknowledged route can remain active
@@ -114,7 +114,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
      AND (a.updated_at < now() - $2::interval
        OR i.enabled=false OR i.last_seen_at IS NULL
        OR i.last_seen_at <= now() - $1::interval
-       OR h.id IS NULL OR h.status <> 'online'
+       OR h.proxy_disabled OR h.id IS NULL OR h.status <> 'online'
        OR h.last_seen_at <= now() - $1::interval)`, fmt.Sprintf("%f seconds", offlineAfter.Seconds()), fmt.Sprintf("%f seconds", routeActivationTTL().Seconds())); err != nil {
 		return err
 	}
@@ -193,6 +193,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 			return err
 		}
 	}
+	reassigned := map[string]int{}
 	for _, a := range next {
 		var raw []byte
 		err = tx.QueryRow(ctx, "SELECT route FROM network_domain_policies WHERE domain=$1", a.Domain).Scan(&raw)
@@ -249,6 +250,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 			}
 		}
 		if oldBinding {
+			reassigned[a.AgentID]++
 			_, err = tx.Exec(ctx, `UPDATE network_route_assignments SET
      agent_ip_id=(SELECT id FROM network_route_agent_ips WHERE agent_id=$6 AND public_ip=$7::inet),
      destination_ip=$2::inet,protocol=$3,
@@ -268,7 +270,13 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, offlineAfter time.Duration
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	for id, count := range reassigned {
+		slog.InfoContext(ctx, "route reassigned", "node_id", id, "routes", count)
+	}
+	return nil
 }
 
 func matchingDestinations(addresses []string, publicIP string) []string {

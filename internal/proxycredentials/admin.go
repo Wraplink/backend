@@ -31,8 +31,8 @@ func (h *Handler) AdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE network_agent_health SET proxy_disabled=$2
-		WHERE id=$1 AND proxy_capacity>0`, node, in.Disabled)
+	tag, err := tx.Exec(ctx, `SELECT id FROM network_agent_health WHERE proxy_disabled=$2
+		AND id=$1 AND proxy_capacity>0 FOR UPDATE`, node, in.Disabled)
 	if err != nil || tag.RowsAffected() != 1 {
 		respond(w, http.StatusConflict, map[string]string{"error": "proxy node unavailable"})
 		return

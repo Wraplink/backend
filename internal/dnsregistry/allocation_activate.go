@@ -40,7 +40,7 @@ func ActivateAllocation(ctx context.Context, db allocationTransactionDB, a Alloc
     address = $4::inet, address_ipv6 = $5::inet, sni = NULLIF($6,''),
     route_id = NULLIF($7,''), revision = $8,
     expires_at = clock_timestamp() + $9 * interval '1 second'
-   WHERE a.id = $1 AND a.agent_id = $2 AND a.generation = $3
+   WHERE NOT EXISTS (SELECT FROM network_agent_health h WHERE h.id=a.agent_id AND h.proxy_disabled) AND a.id = $1 AND a.agent_id = $2 AND a.generation = $3
     AND a.state = 'assigned' AND a.expires_at > clock_timestamp()
     AND EXISTS (SELECT 1 FROM network_domain_policies d
      WHERE d.domain = a.domain 

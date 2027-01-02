@@ -183,3 +183,5 @@ No user, billing, plan, security policy or infrastructure records are deleted.
 Operators must create and verify a platform database backup before resetting.
 
 See [session edge selection](docs/edge-affinity.md) for migration 149, API contracts, audit records, health controls and isolated load tests.
+
+See [Administrative node lifecycle](docs/node-lifecycle.md) for permissions, failover and schema 152.

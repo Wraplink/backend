@@ -15,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"backend/internal/dnsregistry"
 	"backend/internal/networkentitlement"
 	"backend/internal/requestcontext"
 	"backend/internal/security"
+	"github.com/go-chi/chi/v5"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -213,9 +215,31 @@ func TestProxyIPLifecyclePostgres(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", subscription).Scan(&used); err != nil || used != 3072 {
 		t.Fatalf("unlimited usage = %d, %v", used, err)
 	}
-	exec("UPDATE network_agent_health SET proxy_disabled=true WHERE id=$1", node)
+	router := chi.NewRouter()
+	router.Put("/{type}/{id}", dnsregistry.NewHandler(dnsregistry.NewStore(), "test", time.Minute, pool).NodeStatus)
+	defer pool.Exec(ctx, "DELETE FROM network_node_events WHERE node_id=$1", node)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("PUT", "/proxy/"+node, strings.NewReader(`{"enabled":false}`)).WithContext(requestcontext.WithUserID(ctx, first)))
+	if w.Code != 202 {
+		t.Fatalf("disable: %d %s", w.Code, w.Body)
+	}
+	if _, err := store.checkTicket(ctx, node, unlimited.TunnelID, unlimited.Ticket); err == nil {
+		t.Fatal("disabled ticket accepted")
+	}
+	exec("INSERT INTO proxy_node_endpoints(node_id,host,http_port,https_port,socks_port) VALUES($1,'proxy.example',0,443,1080)", second)
+	if err := store.recoverBindings(ctx, second); err != nil {
+		t.Fatal(err)
+	}
 	authIP(node, ip.String(), http.StatusUnauthorized)
 	authIP(second, ip.String(), http.StatusUnauthorized)
+	ids, err := store.pending(ctx, second)
+	if err != nil || len(ids) != 1 {
+		t.Fatal(err, ids)
+	}
+	if err := store.apply(ctx, second, ids); err != nil {
+		t.Fatal(err)
+	}
+	authIP(second, ip.String(), http.StatusOK)
 	exec("UPDATE user_subscriptions SET expires_at=now() WHERE id=$1", subscription)
 	authIP(second, ip.String(), http.StatusUnauthorized)
 	if _, err := repo.Activate(ctx, first, ip.AsSlice(), uuid.Nil, networkentitlement.ProxySelection{Node: second, Protocol: "tls"}); !errors.Is(err, networkentitlement.ErrNoUsableSubscription) {

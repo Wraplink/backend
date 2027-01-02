@@ -1,10 +1,12 @@
 package dnsregistry
 
 import (
+	"backend/internal/nodestatus"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -79,7 +81,7 @@ func (h *Handler) RegisterAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 500, "agent registration failed")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	h.writeAgentState(w, r, req.ID)
 }
 
 func (h *Handler) HeartbeatAgent(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +105,7 @@ func (h *Handler) HeartbeatAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 404, "agent not registered")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	h.writeAgentState(w, r, strings.TrimSpace(req.AgentID))
 }
 
 // AgentSnapshot provides deterministic keyset pages. Revision changes force
@@ -135,7 +137,7 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := tx.Query(r.Context(), `SELECT id,region,sni_capacity,route_capacity,status,registered_at,last_seen_at,diagnostics
- FROM network_agent_health WHERE id>$1 AND proxy_capacity IS NULL ORDER BY id LIMIT 501`, cursor)
+ FROM network_agent_health WHERE id>$1 AND NOT proxy_disabled AND network_node_synced('edge',id) AND proxy_capacity IS NULL ORDER BY id LIMIT 501`, cursor)
 	if err != nil {
 		writeJSONError(w, 500, "snapshot unavailable")
 		return
@@ -190,4 +192,15 @@ func (h *Handler) AgentSnapshot(w http.ResponseWriter, r *http.Request) {
 		response["next_cursor"] = next
 	}
 	writeJSON(w, 200, response)
+}
+
+func (h *Handler) writeAgentState(w http.ResponseWriter, r *http.Request, id string) {
+	disabled, version, err := nodestatus.Exchange(r, h.db, "edge", id)
+	if err != nil {
+		writeJSONError(w, 503, "node status unavailable")
+		return
+	}
+	w.Header().Set("X-Node-Disabled", strconv.FormatBool(disabled))
+	w.Header().Set("X-Node-Version", strconv.FormatInt(version, 10))
+	writeJSON(w, 200, map[string]any{"ok": true})
 }

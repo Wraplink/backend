@@ -1,6 +1,7 @@
 package dnsregistry
 
 import (
+	"backend/internal/nodestatus"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -77,7 +78,12 @@ func (h *Handler) SharedAllocationHeartbeat(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, 503, "allocation heartbeat unavailable")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"release_lease_ids": release})
+	disabled, version, err := nodestatus.Exchange(r, h.db, "edge", id)
+	if err != nil {
+		writeJSONError(w, 503, "node state unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"release_lease_ids": release, "disabled": disabled, "version": version})
 }
 
 func (h *Handler) SharedAllocationReport(w http.ResponseWriter, r *http.Request) {
